@@ -1,0 +1,6 @@
+{
+  "name": "PedalSur",
+  "description": "Odómetro GPS para bicicleta con mapas offline de Argentina, registro detallado de altitud, exportación GPX/KML, fotos geolocalizadas, alertas meteorológicas y sincronización segura en la nube.",
+  "requestFramePermissions": ["geolocation", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

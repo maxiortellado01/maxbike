@@ -1,0 +1,231 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable Hardened Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Validation Blueprint: UserProfile
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'photoURL', 'themePreference', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'themePreference', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 160
+        && data.photoURL is string
+        && data.photoURL.size() <= 500
+        && data.themePreference is string
+        && data.themePreference in ['auto', 'light', 'dark']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: Ride
+    function isValidRide(data, userId, rideId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'region', 'startedAt', 'endedAt',
+          'distanceMeters', 'elapsedSeconds', 'movingSeconds', 'avgSpeedKmh', 'maxSpeedKmh',
+          'elevationGainM', 'elevationLossM', 'minAltitudeM', 'maxAltitudeM',
+          'photoCount', 'weatherSummary', 'trackPoints', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'region', 'startedAt', 'endedAt',
+          'distanceMeters', 'elapsedSeconds', 'movingSeconds', 'avgSpeedKmh', 'maxSpeedKmh',
+          'elevationGainM', 'elevationLossM', 'minAltitudeM', 'maxAltitudeM',
+          'photoCount', 'weatherSummary', 'trackPoints', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string
+        && isValidId(data.id)
+        && data.id == rideId
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 160
+        && data.region is string
+        && data.region.size() <= 120
+        && data.startedAt is number
+        && data.endedAt is number
+        && data.endedAt >= data.startedAt
+        && data.distanceMeters is number
+        && data.distanceMeters >= 0
+        && data.elapsedSeconds is number
+        && data.elapsedSeconds >= 0
+        && data.movingSeconds is number
+        && data.movingSeconds >= 0
+        && data.avgSpeedKmh is number
+        && data.avgSpeedKmh >= 0
+        && data.maxSpeedKmh is number
+        && data.maxSpeedKmh >= 0
+        && data.elevationGainM is number
+        && data.elevationGainM >= 0
+        && data.elevationLossM is number
+        && data.elevationLossM >= 0
+        && data.minAltitudeM is number
+        && data.maxAltitudeM is number
+        && data.photoCount is number
+        && data.photoCount >= 0
+        && data.photoCount <= 100
+        && data.weatherSummary is string
+        && data.weatherSummary.size() <= 200
+        && data.trackPoints is list
+        && data.trackPoints.size() <= 600
+        && (data.trackPoints.size() == 0 || (
+          data.trackPoints[0] is map
+          && data.trackPoints[0].lat is number
+          && data.trackPoints[0].lat >= -90 && data.trackPoints[0].lat <= 90
+          && data.trackPoints[0].lng is number
+          && data.trackPoints[0].lng >= -180 && data.trackPoints[0].lng <= 180
+        ))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: RidePhoto
+    function isValidRidePhoto(data, userId, rideId, photoId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'rideId', 'lat', 'lng', 'altitudeM',
+          'caption', 'dataUrl', 'capturedAt', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'rideId', 'lat', 'lng', 'altitudeM',
+          'caption', 'dataUrl', 'capturedAt', 'createdAt'
+        ])
+        && data.id is string
+        && isValidId(data.id)
+        && data.id == photoId
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.rideId is string
+        && isValidId(data.rideId)
+        && data.rideId == rideId
+        && data.lat is number
+        && data.lat >= -90 && data.lat <= 90
+        && data.lng is number
+        && data.lng >= -180 && data.lng <= 180
+        && data.altitudeM is number
+        && data.caption is string
+        && data.caption.size() <= 240
+        && data.dataUrl is string
+        && data.dataUrl.size() >= 10
+        && data.dataUrl.size() <= 320000
+        && data.capturedAt is number
+        && data.createdAt is timestamp;
+    }
+
+    // Users Collection (PII strictly owner-only)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'themePreference', 'updatedAt']);
+      allow delete: if isValidId(userId) && isVerifiedOwner(userId);
+
+      // Rides Subcollection
+      match /rides/{rideId} {
+        allow get: if isValidId(userId) && isValidId(rideId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(rideId)
+          && isValidRide(incoming(), userId, rideId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(rideId)
+          && isValidRide(incoming(), userId, rideId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'region', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['photoCount', 'updatedAt'])
+          );
+        allow delete: if isValidId(userId) && isValidId(rideId) && isVerifiedOwner(userId);
+
+        // Geolocated Photos Subcollection
+        match /photos/{photoId} {
+          allow get: if isValidId(userId) && isValidId(rideId) && isValidId(photoId) && isOwner(userId);
+          allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+          allow create: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(rideId)
+            && isValidId(photoId)
+            && isValidRidePhoto(incoming(), userId, rideId, photoId)
+            && incoming().createdAt == request.time
+            && get(/databases/$(database)/documents/users/$(userId)/rides/$(rideId)).data.ownerId == request.auth.uid;
+          allow update: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(rideId)
+            && isValidId(photoId)
+            && isValidRidePhoto(incoming(), userId, rideId, photoId)
+            && incoming().id == existing().id
+            && incoming().ownerId == existing().ownerId
+            && incoming().rideId == existing().rideId
+            && incoming().createdAt == existing().createdAt
+            && get(/databases/$(database)/documents/users/$(userId)/rides/$(rideId)).data.ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['caption']);
+          allow delete: if isValidId(userId) && isValidId(rideId) && isValidId(photoId) && isVerifiedOwner(userId);
+        }
+      }
+    }
+  }
+}

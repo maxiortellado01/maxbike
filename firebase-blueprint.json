@@ -1,0 +1,257 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated cyclist profile and preferences stored privately per user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Cyclist display name",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified user email address",
+          "maxLength": 160
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Profile avatar URL",
+          "maxLength": 500
+        },
+        "themePreference": {
+          "type": "string",
+          "enum": ["auto", "light", "dark"],
+          "description": "Day/night theme preference"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": ["uid", "displayName", "email", "themePreference", "createdAt", "updatedAt"]
+    },
+    "Ride": {
+      "title": "Ride",
+      "description": "Recorded cycling activity with GPS track, distance, speed, and elevation telemetry.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Ride identifier",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Ride title",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "region": {
+          "type": "string",
+          "description": "Argentine province or zone name",
+          "maxLength": 120
+        },
+        "startedAt": {
+          "type": "number",
+          "description": "Start epoch milliseconds"
+        },
+        "endedAt": {
+          "type": "number",
+          "description": "End epoch milliseconds"
+        },
+        "distanceMeters": {
+          "type": "number",
+          "description": "Total GPS distance in meters"
+        },
+        "elapsedSeconds": {
+          "type": "number",
+          "description": "Total elapsed duration in seconds"
+        },
+        "movingSeconds": {
+          "type": "number",
+          "description": "Active moving time in seconds"
+        },
+        "avgSpeedKmh": {
+          "type": "number",
+          "description": "Average moving speed in km/h"
+        },
+        "maxSpeedKmh": {
+          "type": "number",
+          "description": "Peak speed in km/h"
+        },
+        "elevationGainM": {
+          "type": "number",
+          "description": "Cumulative positive elevation gain in meters"
+        },
+        "elevationLossM": {
+          "type": "number",
+          "description": "Cumulative negative elevation loss in meters"
+        },
+        "minAltitudeM": {
+          "type": "number",
+          "description": "Minimum altitude recorded in meters"
+        },
+        "maxAltitudeM": {
+          "type": "number",
+          "description": "Maximum altitude recorded in meters"
+        },
+        "photoCount": {
+          "type": "number",
+          "description": "Number of geolocated photos attached"
+        },
+        "weatherSummary": {
+          "type": "string",
+          "description": "Short summary of weather conditions during ride",
+          "maxLength": 200
+        },
+        "trackPoints": {
+          "type": "array",
+          "description": "Bounded array of sampled GPS points with altitude and timestamp"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "region",
+        "startedAt",
+        "endedAt",
+        "distanceMeters",
+        "elapsedSeconds",
+        "movingSeconds",
+        "avgSpeedKmh",
+        "maxSpeedKmh",
+        "elevationGainM",
+        "elevationLossM",
+        "minAltitudeM",
+        "maxAltitudeM",
+        "photoCount",
+        "weatherSummary",
+        "trackPoints",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RidePhoto": {
+      "title": "RidePhoto",
+      "description": "Geolocated photo captured along a cycling route.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Photo identifier",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "rideId": {
+          "type": "string",
+          "description": "Parent ride ID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lat": {
+          "type": "number",
+          "description": "Latitude"
+        },
+        "lng": {
+          "type": "number",
+          "description": "Longitude"
+        },
+        "altitudeM": {
+          "type": "number",
+          "description": "Altitude at capture point in meters"
+        },
+        "caption": {
+          "type": "string",
+          "description": "Optional rider caption",
+          "maxLength": 240
+        },
+        "dataUrl": {
+          "type": "string",
+          "description": "Compressed image data URL within Firestore bounds",
+          "maxLength": 320000
+        },
+        "capturedAt": {
+          "type": "number",
+          "description": "Capture epoch milliseconds"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "rideId",
+        "lat",
+        "lng",
+        "altitudeM",
+        "caption",
+        "dataUrl",
+        "capturedAt",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and theme preferences"
+    },
+    "/users/{userId}/rides/{rideId}": {
+      "schema": { "$ref": "#/entities/Ride" },
+      "description": "Cyclist GPS rides with altitude profile and metrics"
+    },
+    "/users/{userId}/rides/{rideId}/photos/{photoId}": {
+      "schema": { "$ref": "#/entities/RidePhoto" },
+      "description": "Geolocated photos belonging to a ride"
+    }
+  }
+}
