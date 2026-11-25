@@ -115,7 +115,7 @@ export async function syncRideToCloud(user: User, ride: Ride, photos: RidePhoto[
       });
     }
 
-    for (const photo of photos.slice(0, 100)) {
+    for (const photo of photos.filter((p) => p.mediaType !== 'video').slice(0, 100)) {
       const photoId = sanitizeId(photo.id);
       const photoPath = `${ridePath}/photos/${photoId}`;
       const photoRef = doc(db, 'users', uid, 'rides', rideId, 'photos', photoId);

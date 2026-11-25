@@ -1,6 +1,6 @@
 export async function compressPhotoToDataUrl(file: File, maxBytes = 280000): Promise<string> {
   const imageBitmap = await createImageBitmap(file);
-  const maxDimension = 1280;
+  const maxDimension = 1600;
   let width = imageBitmap.width;
   let height = imageBitmap.height;
 

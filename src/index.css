@@ -1,6 +1,6 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
-@import "leaflet/dist/leaflet.css";
+@import "maplibre-gl/dist/maplibre-gl.css";
 
 @theme {
   --font-display: "Outfit", ui-sans-serif, system-ui, sans-serif;
@@ -23,16 +23,82 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Subtle night map contrast tuning while keeping map labels readable */
-.dark .leaflet-tile-pane.map-night-filter {
-  filter: brightness(0.86) contrast(1.06) saturate(0.88);
-}
-
-.leaflet-container {
+.maplibregl-map {
   font-family: var(--font-sans);
-  z-index: 1;
 }
 
 .pb-safe {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+/* Odometer Theme: Casio Retro LCD */
+.odo-casio-bezel {
+  background: linear-gradient(145deg, #25282e 0%, #15171b 100%);
+  border-color: #3a3f47;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 10px 25px -10px rgba(0, 0, 0, 0.55);
+}
+
+.odo-casio-lcd {
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(20, 36, 22, 0.03) 0px,
+      rgba(20, 36, 22, 0.03) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    linear-gradient(160deg, #a6bc94 0%, #92aa80 55%, #849d72 100%);
+  box-shadow: inset 0 3px 8px rgba(15, 28, 17, 0.35), inset 0 -1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.odo-casio-lcd-glow {
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(10, 35, 32, 0.05) 0px,
+      rgba(10, 35, 32, 0.05) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    linear-gradient(160deg, #4fd1b5 0%, #2fb89f 55%, #239b86 100%);
+  box-shadow: inset 0 3px 10px rgba(6, 40, 34, 0.4), 0 0 18px rgba(52, 211, 153, 0.25);
+}
+
+.odo-casio-digit {
+  color: #132115;
+  text-shadow: 1.5px 1.5px 0 rgba(19, 33, 21, 0.16);
+  letter-spacing: -0.02em;
+}
+
+/* Odometer Theme: Cyber Neon */
+.odo-neon-panel {
+  background:
+    radial-gradient(circle at 18% 12%, rgba(6, 182, 212, 0.16), transparent 45%),
+    radial-gradient(circle at 85% 82%, rgba(236, 72, 153, 0.15), transparent 50%),
+    #05070e;
+  border-color: rgba(34, 211, 238, 0.45);
+  box-shadow: 0 0 24px -6px rgba(34, 211, 238, 0.3), inset 0 1px 0 rgba(34, 211, 238, 0.2);
+}
+
+.odo-neon-cyan {
+  color: #22d3ee;
+  text-shadow: 0 0 14px rgba(34, 211, 238, 0.7), 0 0 30px rgba(34, 211, 238, 0.3);
+}
+
+.odo-neon-pink {
+  color: #ff47a3;
+  text-shadow: 0 0 14px rgba(255, 71, 163, 0.65), 0 0 28px rgba(255, 71, 163, 0.3);
+}
+
+/* Odometer Theme: Carbon & Titanium */
+.odo-titanium-panel {
+  background-color: #0e131a;
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.025) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(255, 255, 255, 0.025) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(255, 255, 255, 0.025) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(255, 255, 255, 0.025) 75%);
+  background-size: 10px 10px;
+  border-color: #2b3544;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }

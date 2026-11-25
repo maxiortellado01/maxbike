@@ -2,9 +2,19 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { BackgroundGeolocationPlugin, Location as BgLocation } from '@capacitor-community/background-geolocation';
 import { detectProvinceFromCoords } from '../data/argentinaRegions';
+import { extractPhotoExif } from '../services/exifParser';
 import { computeTrackStats, haversineMeters } from '../services/geoMath';
 import { compressPhotoToDataUrl } from '../services/imageUtils';
-import { savePhotoLocal, saveRideLocal } from '../services/offlineDb';
+import {
+  clearActiveRideDraft,
+  getActiveRideDraft,
+  saveActiveRideDraft,
+  savePhotoLocal,
+  saveRideLocal,
+  saveVideoBlobLocal,
+} from '../services/offlineDb';
+import { interpolateTrackAtTime } from '../services/photoMatcher';
+import { extractVideoMetadata } from '../services/videoUtils';
 import { fetchElevationFallback } from '../services/weatherService';
 import type { Ride, RidePhoto, TrackPoint } from '../types/ride';
 
@@ -25,11 +35,14 @@ export interface LiveGpsState {
   isNativeBackground: boolean;
 }
 
-export function useRideTracker(userId: string | null) {
+export function useRideTracker(userId: string | null, batterySaverMode = false) {
   const isNative = Capacitor.isNativePlatform();
   const [status, setStatus] = useState<TrackerStatus>('idle');
   const [autoPauseEnabled, setAutoPauseEnabled] = useState(true);
   const [wakeLockActive, setWakeLockActive] = useState(false);
+  const [isPageVisible, setIsPageVisible] = useState(() =>
+    typeof document === 'undefined' ? true : document.visibilityState === 'visible'
+  );
 
   const [gps, setGps] = useState<LiveGpsState>({
     lat: null,
@@ -65,15 +78,96 @@ export function useRideTracker(userId: string | null) {
 
   const statusRef = useRef<TrackerStatus>('idle');
   const autoPauseRef = useRef<boolean>(true);
+  const batterySaverRef = useRef<boolean>(batterySaverMode);
+  const isVisibleRef = useRef<boolean>(isPageVisible);
   const lastSpeedRef = useRef<number>(0);
   const lastElevationFetchTsRef = useRef<number>(0);
   const cachedFallbackAltRef = useRef<number | null>(null);
   const eleWindowRef = useRef<number[]>([]);
   const wakeLockSentinelRef = useRef<{ release: () => Promise<void> } | null>(null);
   const bgWatcherIdRef = useRef<string | null>(null);
+  const pendingVideoFilesRef = useRef<Map<string, File>>(new Map());
+
+  // Authoritative in-memory track & O(1) incremental telemetry refs (avoids UI re-renders while screen is off)
+  const trackPointsRef = useRef<TrackPoint[]>([]);
+  const photosRef = useRef<RidePhoto[]>([]);
+  const latestGpsRef = useRef<LiveGpsState>(gps);
+  const distAccumRef = useRef<number>(0);
+  const gainAccumRef = useRef<number>(0);
+  const lossAccumRef = useRef<number>(0);
+  const anchorEleRef = useRef<number | null>(null);
+  const minAltRef = useRef<number | null>(null);
+  const maxAltRef = useRef<number | null>(null);
+  const maxSpdRef = useRef<number>(0);
+  const gradeRef = useRef<number>(0);
 
   statusRef.current = status;
   autoPauseRef.current = autoPauseEnabled;
+  batterySaverRef.current = batterySaverMode;
+  isVisibleRef.current = isPageVisible;
+  photosRef.current = photos;
+
+  const persistDraftNow = useCallback(() => {
+    const st = statusRef.current;
+    if (st !== 'recording' && st !== 'paused') return;
+    if (!activeRideIdRef.current) return;
+    void saveActiveRideDraft({
+      id: 'current',
+      rideId: activeRideIdRef.current,
+      status: st,
+      startedAt: startedAtRef.current,
+      pausedAt: pausedAtRef.current,
+      pausedAccumMs: pausedAccumMsRef.current,
+      movingAccumMs: movingAccumMsRef.current,
+      lastMovingTickTs: lastMovingTickTsRef.current,
+      trackPoints: trackPointsRef.current,
+      photos: photosRef.current,
+      autoPauseEnabled: autoPauseRef.current,
+      updatedAt: Date.now(),
+    });
+  }, []);
+
+  const syncUiFromRefs = useCallback(() => {
+    setGps(latestGpsRef.current);
+    setTrackPoints([...trackPointsRef.current]);
+    setDistanceMeters(Math.round(distAccumRef.current));
+    setElevationGainM(Math.round(gainAccumRef.current));
+    setElevationLossM(Math.round(lossAccumRef.current));
+    setMinAltitudeM(minAltRef.current !== null ? Math.round(minAltRef.current) : null);
+    setMaxAltitudeM(maxAltRef.current !== null ? Math.round(maxAltRef.current) : null);
+    setMaxSpeedKmh(Number(maxSpdRef.current.toFixed(1)));
+    setCurrentGradePct(gradeRef.current);
+    setMovingSeconds(Math.floor(movingAccumMsRef.current / 1000));
+
+    if (statusRef.current === 'recording' && startedAtRef.current > 0) {
+      const elapsedMs = Math.max(0, Date.now() - startedAtRef.current - pausedAccumMsRef.current);
+      setElapsedSeconds(Math.floor(elapsedMs / 1000));
+    }
+  }, []);
+
+  // Track screen/tab visibility to suspend heavy UI/map redraws, save draft, & pause idle GPS when hidden
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const handleVisibility = () => {
+      const visible = document.visibilityState === 'visible';
+      isVisibleRef.current = visible;
+      setIsPageVisible(visible);
+      if (visible) {
+        syncUiFromRefs();
+      } else {
+        persistDraftNow();
+      }
+    };
+    const handlePageHide = () => {
+      persistDraftNow();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pagehide', handlePageHide);
+    };
+  }, [persistDraftNow, syncUiFromRefs]);
 
   const processIncomingPosition = useCallback(
     (coords: {
@@ -87,13 +181,15 @@ export function useRideTracker(userId: string | null) {
     }) => {
       const { latitude, longitude, altitude, accuracy, speed, heading, timestamp } = coords;
       const nowTs = timestamp || Date.now();
+      const saver = batterySaverRef.current;
 
       let rawEle: number | null = typeof altitude === 'number' && Number.isFinite(altitude) ? altitude : null;
       if (rawEle === null) {
         if (cachedFallbackAltRef.current !== null) {
           rawEle = cachedFallbackAltRef.current;
         }
-        if (nowTs - lastElevationFetchTsRef.current > 20_000) {
+        // Skip cellular/network elevation lookups in battery-saver mode or while screen is off
+        if (!saver && isVisibleRef.current && nowTs - lastElevationFetchTsRef.current > 30_000) {
           lastElevationFetchTsRef.current = nowTs;
           void fetchElevationFallback(latitude, longitude).then((fetched) => {
             if (fetched !== null) {
@@ -113,7 +209,7 @@ export function useRideTracker(userId: string | null) {
       const rawSpeedKmh =
         typeof speed === 'number' && Number.isFinite(speed) && speed >= 0 ? speed * 3.6 : 0;
 
-      setGps({
+      const nextGps: LiveGpsState = {
         lat: latitude,
         lng: longitude,
         altitudeM: rawEle !== null ? Math.round(smoothedEle) : null,
@@ -124,7 +220,12 @@ export function useRideTracker(userId: string | null) {
         error: null,
         hasLock: true,
         isNativeBackground: isNative,
-      });
+      };
+      latestGpsRef.current = nextGps;
+
+      if (isVisibleRef.current) {
+        setGps(nextGps);
+      }
 
       lastSpeedRef.current = rawSpeedKmh;
 
@@ -138,65 +239,95 @@ export function useRideTracker(userId: string | null) {
         const dtMs = Math.max(0, nowTs - lastMovingTickTsRef.current);
         if (dtMs > 0 && dtMs < 120_000 && (!autoPauseRef.current || rawSpeedKmh >= 1.5)) {
           movingAccumMsRef.current += dtMs;
-          setMovingSeconds(Math.floor(movingAccumMsRef.current / 1000));
+          if (isVisibleRef.current) {
+            setMovingSeconds(Math.floor(movingAccumMsRef.current / 1000));
+          }
         }
       }
       lastMovingTickTsRef.current = nowTs;
 
-      setTrackPoints((prev) => {
-        const last = prev[prev.length - 1];
-        let computedSpeedKmh = rawSpeedKmh;
+      const prevPoints = trackPointsRef.current;
+      const last = prevPoints[prevPoints.length - 1];
+      let computedSpeedKmh = rawSpeedKmh;
+      const minDistanceFilterM = saver ? 10 : 4.5;
 
-        if (last) {
-          const dist = haversineMeters(last.lat, last.lng, latitude, longitude);
-          const dtSec = Math.max(0.5, (nowTs - last.ts) / 1000);
-          const impliedSpeedKmh = (dist / dtSec) * 3.6;
+      if (last) {
+        const dist = haversineMeters(last.lat, last.lng, latitude, longitude);
+        const dtSec = Math.max(0.5, (nowTs - last.ts) / 1000);
+        const impliedSpeedKmh = (dist / dtSec) * 3.6;
 
-          // Reject impossible GPS teleport spikes (> 95 km/h)
-          if (impliedSpeedKmh > 95) {
-            return prev;
-          }
-          if (rawSpeedKmh === 0 && dist > 2.5) {
-            computedSpeedKmh = impliedSpeedKmh;
-          }
-          // Ignore stationary micro-drift
-          if (dist < 2.2 && computedSpeedKmh < 1.2) {
-            return prev;
-          }
-
-          if (dist >= 15) {
-            const grade = ((smoothedEle - last.ele) / dist) * 100;
-            setCurrentGradePct(Number(Math.max(-35, Math.min(35, grade)).toFixed(1)));
-          }
+        // Reject impossible GPS teleport spikes (> 95 km/h)
+        if (impliedSpeedKmh > 95) {
+          return;
+        }
+        if (rawSpeedKmh === 0 && dist > 2.5) {
+          computedSpeedKmh = impliedSpeedKmh;
+        }
+        // Ignore stationary micro-drift and filter dense sub-threshold jitter to save battery & memory
+        if (dist < minDistanceFilterM && (dtSec < 10 || computedSpeedKmh < 1.5)) {
+          return;
         }
 
-        lastSpeedRef.current = computedSpeedKmh;
-        const nextPoint: TrackPoint = {
-          lat: latitude,
-          lng: longitude,
-          ele: Number(smoothedEle.toFixed(1)),
-          ts: nowTs,
-          spd: Number(computedSpeedKmh.toFixed(1)),
-          acc: typeof accuracy === 'number' ? Math.round(accuracy) : undefined,
-        };
+        distAccumRef.current += dist;
 
-        const nextTrack = [...prev, nextPoint];
-        const stats = computeTrackStats(nextTrack);
-        setDistanceMeters(stats.distanceMeters);
-        setElevationGainM(stats.elevationGainM);
-        setElevationLossM(stats.elevationLossM);
-        setMinAltitudeM(stats.minAltitudeM);
-        setMaxAltitudeM(stats.maxAltitudeM);
-        setMaxSpeedKmh(stats.maxSpeedKmh);
+        if (dist >= 15) {
+          const grade = ((smoothedEle - last.ele) / dist) * 100;
+          gradeRef.current = Number(Math.max(-35, Math.min(35, grade)).toFixed(1));
+        }
+      }
 
-        return nextTrack;
-      });
+      // O(1) incremental elevation & min/max stats
+      const eleVal = Number(smoothedEle.toFixed(1));
+      if (minAltRef.current === null || eleVal < minAltRef.current) minAltRef.current = eleVal;
+      if (maxAltRef.current === null || eleVal > maxAltRef.current) maxAltRef.current = eleVal;
+      if (computedSpeedKmh > maxSpdRef.current) maxSpdRef.current = computedSpeedKmh;
+
+      if (anchorEleRef.current === null) {
+        anchorEleRef.current = eleVal;
+      } else {
+        const eleDiff = eleVal - anchorEleRef.current;
+        if (eleDiff >= 2.0) {
+          gainAccumRef.current += eleDiff;
+          anchorEleRef.current = eleVal;
+        } else if (eleDiff <= -2.0) {
+          lossAccumRef.current += Math.abs(eleDiff);
+          anchorEleRef.current = eleVal;
+        }
+      }
+
+      lastSpeedRef.current = computedSpeedKmh;
+      const nextPoint: TrackPoint = {
+        lat: latitude,
+        lng: longitude,
+        ele: eleVal,
+        ts: nowTs,
+        spd: Number(computedSpeedKmh.toFixed(1)),
+        acc: typeof accuracy === 'number' ? Math.round(accuracy) : undefined,
+      };
+
+      trackPointsRef.current = [...prevPoints, nextPoint];
+
+      // Only push React state & trigger MapLibre/Chart renders while screen is visible
+      if (isVisibleRef.current) {
+        setTrackPoints(trackPointsRef.current);
+        setDistanceMeters(Math.round(distAccumRef.current));
+        setElevationGainM(Math.round(gainAccumRef.current));
+        setElevationLossM(Math.round(lossAccumRef.current));
+        setMinAltitudeM(Math.round(minAltRef.current));
+        setMaxAltitudeM(Math.round(maxAltRef.current));
+        setMaxSpeedKmh(Number(maxSpdRef.current.toFixed(1)));
+        setCurrentGradePct(gradeRef.current);
+      }
     },
     [isNative]
   );
 
-  // Foreground browser geolocation watch (always active for map/weather and web PWA mode)
+  // Foreground browser geolocation watch: automatically pauses when app is hidden & not recording in web mode
+  const shouldWatchWebGps =
+    (isPageVisible && status !== 'paused') || (status === 'recording' && !isNative);
+
   useEffect(() => {
+    if (!shouldWatchWebGps) return;
     if (!('geolocation' in navigator)) {
       if (!isNative) {
         setGps((prev) => ({
@@ -235,7 +366,7 @@ export function useRideTracker(userId: string | null) {
       },
       {
         enableHighAccuracy: true,
-        maximumAge: 1000,
+        maximumAge: batterySaverMode ? 3000 : 1500,
         timeout: 15000,
       }
     );
@@ -243,7 +374,7 @@ export function useRideTracker(userId: string | null) {
     return () => {
       navigator.geolocation.clearWatch(watchId);
     };
-  }, [isNative, processIncomingPosition]);
+  }, [batterySaverMode, isNative, processIncomingPosition, shouldWatchWebGps]);
 
   // Native Android/iOS Background Geolocation Watcher when recording in Capacitor APK
   const startNativeBackgroundWatcher = useCallback(async () => {
@@ -252,10 +383,12 @@ export function useRideTracker(userId: string | null) {
       const id = await BackgroundGeolocation.addWatcher(
         {
           backgroundTitle: 'MaxBike · Odómetro GPS activo',
-          backgroundMessage: 'Registrando kilómetros, ruta y altitud con pantalla bloqueada.',
+          backgroundMessage: batterySaverRef.current
+            ? 'Modo ahorro de batería activo con pantalla apagada.'
+            : 'Registrando kilómetros, ruta y altitud con pantalla bloqueada.',
           requestPermissions: true,
           stale: false,
-          distanceFilter: 2,
+          distanceFilter: batterySaverRef.current ? 12 : 5,
         },
         (location?: BgLocation, error?: { code?: string; message?: string }) => {
           if (error) {
@@ -302,16 +435,78 @@ export function useRideTracker(userId: string | null) {
     };
   }, [stopNativeBackgroundWatcher]);
 
-  // Wall-clock elapsed timer (stays exact even if backgrounded/locked)
+  // Auto-recover an in-progress ride if Android killed/reloaded the WebView while using Camera or another app
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const draft = await getActiveRideDraft();
+        if (cancelled || !draft) return;
+        if (draft.status !== 'recording' && draft.status !== 'paused') return;
+        // Ignore stale drafts older than 36 hours
+        if (Date.now() - draft.updatedAt > 36 * 3600_000) {
+          await clearActiveRideDraft();
+          return;
+        }
+
+        activeRideIdRef.current = draft.rideId;
+        startedAtRef.current = draft.startedAt;
+        pausedAtRef.current = draft.pausedAt;
+        pausedAccumMsRef.current = draft.pausedAccumMs;
+        movingAccumMsRef.current = draft.movingAccumMs;
+        lastMovingTickTsRef.current = draft.status === 'recording' ? Date.now() : null;
+        trackPointsRef.current = draft.trackPoints || [];
+        photosRef.current = draft.photos || [];
+
+        const stats = computeTrackStats(trackPointsRef.current);
+        distAccumRef.current = stats.distanceMeters;
+        gainAccumRef.current = stats.elevationGainM;
+        lossAccumRef.current = stats.elevationLossM;
+        minAltRef.current = trackPointsRef.current.length > 0 ? stats.minAltitudeM : null;
+        maxAltRef.current = trackPointsRef.current.length > 0 ? stats.maxAltitudeM : null;
+        maxSpdRef.current = stats.maxSpeedKmh;
+        anchorEleRef.current =
+          trackPointsRef.current.length > 0
+            ? trackPointsRef.current[trackPointsRef.current.length - 1].ele
+            : null;
+
+        statusRef.current = draft.status;
+        setAutoPauseEnabled(draft.autoPauseEnabled);
+        setPhotos(draft.photos || []);
+        setStatus(draft.status);
+        syncUiFromRefs();
+
+        if (draft.status === 'recording') {
+          void startNativeBackgroundWatcher();
+        }
+      } catch {
+        // Non-fatal if IndexedDB unavailable
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [startNativeBackgroundWatcher, syncUiFromRefs]);
+
+  // Periodically snapshot active ride draft every 6 seconds while recording
   useEffect(() => {
     if (status !== 'recording') return;
+    const timer = setInterval(() => {
+      persistDraftNow();
+    }, 6000);
+    return () => clearInterval(timer);
+  }, [persistDraftNow, status]);
+
+  // Wall-clock elapsed timer (only ticks UI while screen is visible; stays exact via Date.now())
+  useEffect(() => {
+    if (status !== 'recording' || !isPageVisible) return;
     const timer = setInterval(() => {
       const now = Date.now();
       const elapsedMs = Math.max(0, now - startedAtRef.current - pausedAccumMsRef.current);
       setElapsedSeconds(Math.floor(elapsedMs / 1000));
     }, 1000);
     return () => clearInterval(timer);
-  }, [status]);
+  }, [isPageVisible, status]);
 
   const toggleWakeLock = useCallback(async (enable: boolean) => {
     const nav = navigator as Navigator & {
@@ -335,6 +530,18 @@ export function useRideTracker(userId: string | null) {
     }
   }, []);
 
+  const resetTrackRefs = useCallback(() => {
+    trackPointsRef.current = [];
+    distAccumRef.current = 0;
+    gainAccumRef.current = 0;
+    lossAccumRef.current = 0;
+    anchorEleRef.current = null;
+    minAltRef.current = null;
+    maxAltRef.current = null;
+    maxSpdRef.current = 0;
+    gradeRef.current = 0;
+  }, []);
+
   const startRide = useCallback(() => {
     const rideId = `ride_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     activeRideIdRef.current = rideId;
@@ -344,6 +551,7 @@ export function useRideTracker(userId: string | null) {
     pausedAccumMsRef.current = 0;
     movingAccumMsRef.current = 0;
     lastMovingTickTsRef.current = now;
+    resetTrackRefs();
 
     setElapsedSeconds(0);
     setMovingSeconds(0);
@@ -354,36 +562,48 @@ export function useRideTracker(userId: string | null) {
     setCurrentGradePct(0);
     setPhotos([]);
 
-    if (gps.lat !== null && gps.lng !== null) {
-      const initialEle = gps.altitudeM ?? 0;
+    const currentGps = latestGpsRef.current;
+    if (currentGps.lat !== null && currentGps.lng !== null) {
+      const initialEle = currentGps.altitudeM ?? 0;
+      minAltRef.current = initialEle;
+      maxAltRef.current = initialEle;
+      anchorEleRef.current = initialEle;
+      maxSpdRef.current = currentGps.speedKmh;
+      const firstPt: TrackPoint = {
+        lat: currentGps.lat,
+        lng: currentGps.lng,
+        ele: initialEle,
+        ts: now,
+        spd: currentGps.speedKmh,
+        acc: currentGps.accuracyM ?? undefined,
+      };
+      trackPointsRef.current = [firstPt];
       setMinAltitudeM(initialEle);
       setMaxAltitudeM(initialEle);
-      setTrackPoints([
-        {
-          lat: gps.lat,
-          lng: gps.lng,
-          ele: initialEle,
-          ts: now,
-          spd: gps.speedKmh,
-          acc: gps.accuracyM ?? undefined,
-        },
-      ]);
+      setTrackPoints([firstPt]);
     } else {
       setMinAltitudeM(null);
       setMaxAltitudeM(null);
       setTrackPoints([]);
     }
 
+    statusRef.current = 'recording';
     setStatus('recording');
-    void toggleWakeLock(true);
+    if (!batterySaverRef.current) {
+      void toggleWakeLock(true);
+    }
     void startNativeBackgroundWatcher();
-  }, [gps, startNativeBackgroundWatcher, toggleWakeLock]);
+    persistDraftNow();
+  }, [persistDraftNow, resetTrackRefs, startNativeBackgroundWatcher, toggleWakeLock]);
 
   const pauseRide = useCallback(() => {
     pausedAtRef.current = Date.now();
     lastMovingTickTsRef.current = null;
+    statusRef.current = 'paused';
     setStatus('paused');
-  }, []);
+    void stopNativeBackgroundWatcher();
+    persistDraftNow();
+  }, [persistDraftNow, stopNativeBackgroundWatcher]);
 
   const resumeRide = useCallback(() => {
     const now = Date.now();
@@ -392,13 +612,20 @@ export function useRideTracker(userId: string | null) {
       pausedAtRef.current = null;
     }
     lastMovingTickTsRef.current = now;
+    statusRef.current = 'recording';
     setStatus('recording');
-  }, []);
+    void startNativeBackgroundWatcher();
+    persistDraftNow();
+  }, [persistDraftNow, startNativeBackgroundWatcher]);
 
   const discardRide = useCallback(() => {
+    statusRef.current = 'idle';
     setStatus('idle');
+    resetTrackRefs();
+    photosRef.current = [];
     setTrackPoints([]);
     setPhotos([]);
+    pendingVideoFilesRef.current.clear();
     setElapsedSeconds(0);
     setMovingSeconds(0);
     setDistanceMeters(0);
@@ -412,18 +639,64 @@ export function useRideTracker(userId: string | null) {
     pausedAccumMsRef.current = 0;
     movingAccumMsRef.current = 0;
     lastMovingTickTsRef.current = null;
+    void clearActiveRideDraft();
     void toggleWakeLock(false);
     void stopNativeBackgroundWatcher();
-  }, [stopNativeBackgroundWatcher, toggleWakeLock]);
+  }, [resetTrackRefs, stopNativeBackgroundWatcher, toggleWakeLock]);
 
   const addGeolocatedPhoto = useCallback(
     async (file: File, caption: string): Promise<RidePhoto> => {
-      const lat = gps.lat ?? -34.6037;
-      const lng = gps.lng ?? -58.3816;
-      const altitudeM = gps.altitudeM ?? 0;
+      const isVideo = file.type.startsWith('video/');
       const rideId = activeRideIdRef.current || `ride_${Date.now()}`;
-      const photoId = `photo_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      const dataUrl = await compressPhotoToDataUrl(file);
+      const photoId = `${isVideo ? 'video' : 'photo'}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+      const currentGps = latestGpsRef.current;
+      const activeTrack = trackPointsRef.current;
+      let lat = currentGps.lat ?? -34.6037;
+      let lng = currentGps.lng ?? -58.3816;
+      let altitudeM = currentGps.altitudeM ?? 0;
+      let capturedAt = Date.now();
+      let dataUrl = '';
+      let durationSec: number | undefined;
+
+      if (isVideo) {
+        const meta = await extractVideoMetadata(file);
+        dataUrl = meta.posterDataUrl;
+        durationSec = meta.durationSec;
+        const isOlderShot = Math.abs(Date.now() - meta.capturedAt) > 25_000;
+        if (isOlderShot && activeTrack.length > 0) {
+          const matched = interpolateTrackAtTime(activeTrack, meta.capturedAt, 10 * 60_000);
+          if (matched) {
+            lat = matched.lat;
+            lng = matched.lng;
+            altitudeM = matched.altitudeM;
+            capturedAt = meta.capturedAt;
+          }
+        }
+        pendingVideoFilesRef.current.set(photoId, file);
+      } else {
+        const exif = await extractPhotoExif(file);
+        const isOlderShot = Math.abs(Date.now() - exif.capturedAt) > 25_000;
+        if (isOlderShot && activeTrack.length > 0) {
+          const matched = interpolateTrackAtTime(activeTrack, exif.capturedAt, 10 * 60_000);
+          if (matched) {
+            lat = matched.lat;
+            lng = matched.lng;
+            altitudeM = matched.altitudeM;
+            capturedAt = exif.capturedAt;
+          } else if (exif.gpsLat !== null && exif.gpsLng !== null) {
+            lat = exif.gpsLat;
+            lng = exif.gpsLng;
+            altitudeM = exif.altitudeM ?? altitudeM;
+            capturedAt = exif.capturedAt;
+          }
+        } else if (exif.gpsLat !== null && exif.gpsLng !== null && currentGps.lat === null) {
+          lat = exif.gpsLat;
+          lng = exif.gpsLng;
+          altitudeM = exif.altitudeM ?? altitudeM;
+        }
+        dataUrl = await compressPhotoToDataUrl(file);
+      }
 
       const photo: RidePhoto = {
         id: photoId,
@@ -434,13 +707,23 @@ export function useRideTracker(userId: string | null) {
         altitudeM,
         caption: caption.trim().slice(0, 240),
         dataUrl,
-        capturedAt: Date.now(),
+        capturedAt,
+        mediaType: isVideo ? 'video' : 'photo',
+        durationSec,
+        mimeType: file.type || (isVideo ? 'video/mp4' : 'image/jpeg'),
       };
 
-      setPhotos((prev) => [...prev, photo]);
+      if (isVideo) {
+        await saveVideoBlobLocal(photoId, rideId, file);
+      }
+
+      const nextPhotos = [...photosRef.current, photo];
+      photosRef.current = nextPhotos;
+      setPhotos(nextPhotos);
+      persistDraftNow();
       return photo;
     },
-    [gps.altitudeM, gps.lat, gps.lng, userId]
+    [persistDraftNow, userId]
   );
 
   const finishAndSaveRide = useCallback(
@@ -448,7 +731,8 @@ export function useRideTracker(userId: string | null) {
       const rideId = activeRideIdRef.current || `ride_${Date.now()}`;
       const endedAt = Date.now();
       const startedAt = startedAtRef.current || endedAt - elapsedSeconds * 1000;
-      const stats = computeTrackStats(trackPoints);
+      const finalTrack = trackPointsRef.current;
+      const stats = computeTrackStats(finalTrack);
       const finalElapsedSec = Math.max(
         elapsedSeconds,
         Math.floor((endedAt - startedAt - pausedAccumMsRef.current) / 1000)
@@ -458,13 +742,14 @@ export function useRideTracker(userId: string | null) {
       const avgSpeedKmh =
         stats.distanceMeters > 0 ? Number(((stats.distanceMeters / 1000) / (effectiveMoving / 3600)).toFixed(1)) : 0;
 
-      const firstPt = trackPoints[0];
+      const firstPt = finalTrack[0];
+      const currentGps = latestGpsRef.current;
       const detectedRegion =
         regionOverride ||
         (firstPt
           ? detectProvinceFromCoords(firstPt.lat, firstPt.lng)
-          : gps.lat !== null && gps.lng !== null
-            ? detectProvinceFromCoords(gps.lat, gps.lng)
+          : currentGps.lat !== null && currentGps.lng !== null
+            ? detectProvinceFromCoords(currentGps.lat, currentGps.lng)
             : 'Argentina');
 
       const ride: Ride = {
@@ -485,7 +770,7 @@ export function useRideTracker(userId: string | null) {
         maxAltitudeM: stats.maxAltitudeM,
         photoCount: photos.length,
         weatherSummary: weatherSummary.slice(0, 200),
-        trackPoints,
+        trackPoints: finalTrack,
         synced: false,
         createdAtMs: startedAt,
       };
@@ -495,10 +780,18 @@ export function useRideTracker(userId: string | null) {
       for (const p of photos) {
         const finalized = { ...p, rideId, ownerId: userId || 'local' };
         await savePhotoLocal(finalized);
+        const videoFile = pendingVideoFilesRef.current.get(p.id);
+        if (videoFile) {
+          await saveVideoBlobLocal(p.id, rideId, videoFile);
+        }
         savedPhotos.push(finalized);
       }
+      pendingVideoFilesRef.current.clear();
 
+      statusRef.current = 'idle';
       setStatus('idle');
+      resetTrackRefs();
+      photosRef.current = [];
       setTrackPoints([]);
       setPhotos([]);
       setElapsedSeconds(0);
@@ -514,12 +807,13 @@ export function useRideTracker(userId: string | null) {
       pausedAccumMsRef.current = 0;
       movingAccumMsRef.current = 0;
       lastMovingTickTsRef.current = null;
+      void clearActiveRideDraft();
       void toggleWakeLock(false);
       void stopNativeBackgroundWatcher();
 
       return { ride, photos: savedPhotos };
     },
-    [elapsedSeconds, gps.lat, gps.lng, movingSeconds, photos, stopNativeBackgroundWatcher, toggleWakeLock, trackPoints, userId]
+    [elapsedSeconds, movingSeconds, photos, resetTrackRefs, stopNativeBackgroundWatcher, toggleWakeLock, userId]
   );
 
   const avgSpeedKmh =

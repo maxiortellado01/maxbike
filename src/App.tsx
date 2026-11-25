@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import type { User } from 'firebase/auth';
 import { Moon, Sun, Sunrise, WifiOff, X } from 'lucide-react';
 import { Header } from './components/Header';
 import { HistoryView } from './components/HistoryView';
@@ -8,11 +8,14 @@ import { OdometerCockpit } from './components/OdometerCockpit';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OfflineMapView } from './components/OfflineMapView';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { SettingsView } from './components/SettingsView';
 import { WeatherView } from './components/WeatherView';
-import { auth, googleProvider } from './firebase';
+import { DEFAULT_ODOMETER_LAYOUT, normalizeOdometerLayout } from './data/odometerLayouts';
+import { googleLogout, googleSignIn, initAuth, subscribeDriveToken } from './firebase';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { useRideTracker } from './hooks/useRideTracker';
 import { useThemeMode } from './hooks/useThemeMode';
+import { GoogleSignInButton } from './components/GoogleSignInButton';
 import {
   deleteRideFromCloud,
   ensureUserProfile,
@@ -21,33 +24,92 @@ import {
   syncRideToCloud,
   updateUserThemePreference,
 } from './services/cloudSync';
-import { deleteRideLocal, getAllRidesLocal, getPhotosForRideLocal, saveRideLocal } from './services/offlineDb';
+import { backupRideToDrive, fetchDriveFileBlob } from './services/driveBackup';
+import {
+  deleteRideLocal,
+  getAllRidesLocal,
+  getPhotosForRideLocal,
+  getVideoBlobLocal,
+  saveRideLocal,
+  saveVideoBlobLocal,
+} from './services/offlineDb';
 import { fetchRealtimeWeather } from './services/weatherService';
-import type { AppTab, MapLayerStyle, Ride, RidePhoto, ThemePreference, WeatherSnapshot } from './types/ride';
+import type {
+  AppTab,
+  MapLayerStyle,
+  OdometerLayoutConfig,
+  OdometerThemeId,
+  Ride,
+  RidePhoto,
+  ThemePreference,
+  WeatherSnapshot,
+} from './types/ride';
+
+const ODO_THEME_STORAGE_KEY = 'maxbike_odo_theme';
+const ODO_LAYOUT_STORAGE_KEY = 'maxbike_odo_layout';
+const BATTERY_SAVER_STORAGE_KEY = 'maxbike_battery_saver';
+const VALID_ODO_THEMES: OdometerThemeId[] = ['classic', 'casio', 'neon', 'rally', 'titanium'];
+
+function readInitialOdoTheme(): OdometerThemeId {
+  try {
+    const raw = localStorage.getItem(ODO_THEME_STORAGE_KEY) as OdometerThemeId | null;
+    if (raw && VALID_ODO_THEMES.includes(raw)) return raw;
+  } catch {
+    // Ignore storage errors
+  }
+  return 'classic';
+}
+
+function readInitialOdoLayout(): OdometerLayoutConfig {
+  try {
+    const raw = localStorage.getItem(ODO_LAYOUT_STORAGE_KEY);
+    if (raw) {
+      return normalizeOdometerLayout(JSON.parse(raw));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return DEFAULT_ODOMETER_LAYOUT;
+}
+
+function readInitialBatterySaver(): boolean {
+  try {
+    return localStorage.getItem(BATTERY_SAVER_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('odometer');
   const [user, setUser] = useState<User | null>(null);
+  const [driveToken, setDriveToken] = useState<string | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [rides, setRides] = useState<Ride[]>([]);
   const [offlineOnlyMode, setOfflineOnlyMode] = useState(false);
   const [layerStyle, setLayerStyle] = useState<MapLayerStyle>('standard');
+  const [odometerTheme, setOdometerTheme] = useState<OdometerThemeId>(readInitialOdoTheme);
+  const [odometerLayout, setOdometerLayout] = useState<OdometerLayoutConfig>(readInitialOdoLayout);
+  const [batterySaverMode, setBatterySaverMode] = useState<boolean>(readInitialBatterySaver);
 
   const [weather, setWeather] = useState<WeatherSnapshot | null>(null);
   const [weatherLoading, setWeatherLoading] = useState(false);
   const [selectedPhoto, setSelectedPhoto] = useState<RidePhoto | null>(null);
+  const [selectedVideoUrl, setSelectedVideoUrl] = useState<string | null>(null);
+  const [loadingVideo, setLoadingVideo] = useState(false);
+  const [videoError, setVideoError] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const isOnline = useOnlineStatus();
   const { preference, setPreference, isDark } = useThemeMode();
-  const tracker = useRideTracker(user?.uid ?? null);
+  const tracker = useRideTracker(user?.uid ?? null, batterySaverMode);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
     setTimeout(() => {
       setToastMsg((curr) => (curr === msg ? null : curr));
-    }, 4000);
+    }, 4500);
   }, []);
 
   const refreshLocalRides = useCallback(async () => {
@@ -61,13 +123,69 @@ export default function App() {
     void refreshLocalRides();
   }, [refreshLocalRides]);
 
-  // Auth listener & cloud sync
+  // Load local or Google Drive video blob when a video marker/card is opened
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (u) => {
+    let revokedUrl: string | null = null;
+    let cancelled = false;
+
+    setSelectedVideoUrl(null);
+    setVideoError(null);
+    setLoadingVideo(false);
+
+    if (!selectedPhoto || selectedPhoto.mediaType !== 'video') {
+      return;
+    }
+
+    setLoadingVideo(true);
+    void (async () => {
+      try {
+        const localBlob = await getVideoBlobLocal(selectedPhoto.id);
+        if (cancelled) return;
+        if (localBlob) {
+          revokedUrl = URL.createObjectURL(localBlob);
+          setSelectedVideoUrl(revokedUrl);
+          return;
+        }
+        if (selectedPhoto.driveFileId && driveToken && !offlineOnlyMode) {
+          const driveBlob = await fetchDriveFileBlob(driveToken, selectedPhoto.driveFileId);
+          if (cancelled) return;
+          await saveVideoBlobLocal(selectedPhoto.id, selectedPhoto.rideId, driveBlob);
+          revokedUrl = URL.createObjectURL(driveBlob);
+          setSelectedVideoUrl(revokedUrl);
+          return;
+        }
+        if (selectedPhoto.driveFileId && !driveToken) {
+          setVideoError('Conectá Google Drive para reproducir este video respaldado.');
+        } else {
+          setVideoError('Este video no se encontró en el almacenamiento local.');
+        }
+      } catch {
+        if (!cancelled) {
+          setVideoError('No se pudo cargar el video desde Google Drive.');
+        }
+      } finally {
+        if (!cancelled) setLoadingVideo(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      if (revokedUrl) URL.revokeObjectURL(revokedUrl);
+    };
+  }, [driveToken, offlineOnlyMode, selectedPhoto]);
+
+  // Auth listener & in-memory Drive token subscription
+  useEffect(() => {
+    const unsubToken = subscribeDriveToken(setDriveToken);
+    const unsubAuth = initAuth((u, token) => {
       setUser(u);
+      setDriveToken(token);
       setAuthReady(true);
     });
-    return () => unsub();
+    return () => {
+      unsubAuth();
+      unsubToken();
+    };
   }, []);
 
   const handleCloudSync = useCallback(
@@ -107,6 +225,32 @@ export default function App() {
     }
   }, [authReady, isOnline, offlineOnlyMode, user]);
 
+  useEffect(() => {
+    if (!driveToken || !isOnline || offlineOnlyMode) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const localRides = await getAllRidesLocal();
+        const pendingDrive = localRides.filter((r) => !r.driveFolderId);
+        if (pendingDrive.length === 0) return;
+        for (const ride of pendingDrive) {
+          if (cancelled) break;
+          const photos = await getPhotosForRideLocal(ride.id);
+          const res = await backupRideToDrive(driveToken, ride, photos, { overwriteExisting: false });
+          await saveRideLocal({ ...ride, driveFolderId: res.folderId, driveSyncedAt: Date.now() });
+        }
+        if (!cancelled) {
+          await refreshLocalRides();
+        }
+      } catch {
+        // Non-fatal; user can also trigger manual Drive backup in Historial
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [driveToken, isOnline, offlineOnlyMode, refreshLocalRides]);
+
   // Weather polling at current GPS or default Buenos Aires coords
   const refreshWeather = useCallback(async () => {
     const lat = tracker.gps.lat ?? -34.6037;
@@ -123,22 +267,30 @@ export default function App() {
   useEffect(() => {
     void refreshWeather();
     const timer = setInterval(() => {
-      void refreshWeather();
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        void refreshWeather();
+      }
     }, 10 * 60_000);
     return () => clearInterval(timer);
   }, [tracker.gps.hasLock, offlineOnlyMode]);
 
   const handleSignIn = async () => {
     try {
-      await signInWithPopup(auth, googleProvider);
-      showToast('Sesión iniciada correctamente.');
+      const { accessToken } = await googleSignIn();
+      setDriveToken(accessToken);
+      showToast(
+        accessToken
+          ? 'Sesión iniciada y Google Drive conectado (15 GB disponibles para tus fotos).'
+          : 'Sesión iniciada con Google.'
+      );
     } catch {
       showToast('No se pudo completar el inicio de sesión con Google.');
     }
   };
 
   const handleSignOut = async () => {
-    await signOut(auth);
+    await googleLogout();
+    setDriveToken(null);
     showToast('Sesión cerrada. Tus datos siguen disponibles localmente.');
   };
 
@@ -153,6 +305,36 @@ export default function App() {
     }
   };
 
+  const handleChangeOdometerTheme = (next: OdometerThemeId) => {
+    setOdometerTheme(next);
+    try {
+      localStorage.setItem(ODO_THEME_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
+
+  const handleChangeOdometerLayout = (next: OdometerLayoutConfig) => {
+    const normalized = normalizeOdometerLayout(next);
+    setOdometerLayout(normalized);
+    try {
+      localStorage.setItem(ODO_LAYOUT_STORAGE_KEY, JSON.stringify(normalized));
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
+
+  const handleToggleBatterySaver = (enabled: boolean) => {
+    setBatterySaverMode(enabled);
+    try {
+      localStorage.setItem(BATTERY_SAVER_STORAGE_KEY, String(enabled));
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
+
+  const totalHistoryDistanceMeters = rides.reduce((sum, r) => sum + (r.distanceMeters || 0), 0);
+
   const handleSaveFinishedRide = async (title: string, region: string) => {
     const weatherSummary = weather
       ? `${weather.conditionLabel}, ${Math.round(weather.temperatureC)}°C, viento ${Math.round(weather.windKmh)} km/h`
@@ -160,14 +342,33 @@ export default function App() {
     const { ride, photos } = await tracker.finishAndSaveRide(title, region, weatherSummary);
     await refreshLocalRides();
 
+    let savedInDrive = false;
+    if (driveToken && isOnline && !offlineOnlyMode) {
+      try {
+        const res = await backupRideToDrive(driveToken, ride, photos, { overwriteExisting: false });
+        await saveRideLocal({ ...ride, driveFolderId: res.folderId, driveSyncedAt: Date.now() });
+        savedInDrive = true;
+      } catch {
+        // Drive backup can still be retried manually from Historial
+      }
+    }
+
     if (user && isOnline && !offlineOnlyMode) {
       setIsSyncing(true);
       try {
         await syncRideToCloud(user, ride, photos);
         await refreshLocalRides();
-        showToast('Recorrido guardado y sincronizado en la nube.');
+        showToast(
+          savedInDrive
+            ? 'Recorrido y fotos guardados en la nube y en tu Google Drive.'
+            : 'Recorrido guardado y sincronizado en la nube.'
+        );
       } catch {
-        showToast('Guardado localmente. Se sincronizará cuando vuelva la conexión.');
+        showToast(
+          savedInDrive
+            ? 'Guardado localmente y en Google Drive.'
+            : 'Guardado localmente. Se sincronizará cuando vuelva la conexión.'
+        );
       } finally {
         setIsSyncing(false);
       }
@@ -187,22 +388,55 @@ export default function App() {
         // Ignore if ride was local-only
       }
     }
-    showToast('Recorrido eliminado.');
+    showToast('Recorrido eliminado del dispositivo.');
   };
 
-  const handlePhotoAddedToRide = async (ride: Ride, _photo: RidePhoto) => {
-    const photos = await getPhotosForRideLocal(ride.id);
-    const updated: Ride = { ...ride, photoCount: photos.length, synced: false };
-    await saveRideLocal(updated);
+  const handleRidesPhotosSynced = async (
+    updatedRides: Ride[],
+    rawFilesByPhotoId?: Map<string, File>,
+    summaryMsg?: string
+  ) => {
     await refreshLocalRides();
-    if (user && isOnline && !offlineOnlyMode) {
-      try {
-        await syncRideToCloud(user, updated, photos);
-        await refreshLocalRides();
-        showToast('Foto geolocalizada sincronizada.');
-      } catch {
-        showToast('Foto guardada localmente.');
+    let syncedCloud = 0;
+    let syncedDrive = 0;
+
+    for (const ride of updatedRides) {
+      const photos = await getPhotosForRideLocal(ride.id);
+      const updated: Ride = { ...ride, photoCount: photos.length, synced: false };
+      await saveRideLocal(updated);
+
+      if (driveToken && isOnline && !offlineOnlyMode) {
+        try {
+          const res = await backupRideToDrive(driveToken, updated, photos, {
+            overwriteExisting: false,
+            rawFilesByPhotoId,
+          });
+          await saveRideLocal({ ...updated, driveFolderId: res.folderId, driveSyncedAt: Date.now() });
+          syncedDrive++;
+        } catch {
+          // Retry available in Historial
+        }
       }
+
+      if (user && isOnline && !offlineOnlyMode) {
+        try {
+          await syncRideToCloud(user, updated, photos);
+          syncedCloud++;
+        } catch {
+          // Will sync later when online
+        }
+      }
+    }
+
+    await refreshLocalRides();
+    if (summaryMsg) {
+      const extra =
+        syncedDrive > 0
+          ? ' También respaldadas en calidad original en Google Drive.'
+          : syncedCloud > 0
+            ? ' Sincronizadas en la nube.'
+            : ' Guardadas offline en tu mapa.';
+      showToast(`${summaryMsg}${extra}`);
     }
   };
 
@@ -316,6 +550,10 @@ export default function App() {
             isDark={isDark}
             offlineOnlyMode={offlineOnlyMode}
             layerStyle={layerStyle}
+            odometerTheme={odometerTheme}
+            odometerLayout={odometerLayout}
+            totalHistoryDistanceMeters={totalHistoryDistanceMeters}
+            onOpenSettings={() => setActiveTab('settings')}
             onSelectPhoto={setSelectedPhoto}
           />
         )}
@@ -327,6 +565,7 @@ export default function App() {
             gpsLng={tracker.gps.lng}
             gpsAccuracyM={tracker.gps.accuracyM}
             trackPoints={tracker.trackPoints}
+            savedRides={rides}
             photos={tracker.photos}
             offlineOnlyMode={offlineOnlyMode}
             onToggleOfflineOnly={setOfflineOnlyMode}
@@ -341,12 +580,16 @@ export default function App() {
             rides={rides}
             isSignedIn={!!user}
             userId={user?.uid ?? null}
+            driveToken={driveToken}
             isSyncing={isSyncing}
-            onSyncAll={() => user && void handleCloudSync(user, false)}
-            onDeleteRide={handleDeleteRide}
-            onPhotoAddedToRide={handlePhotoAddedToRide}
-            isDark={isDark}
             offlineOnlyMode={offlineOnlyMode}
+            onSyncAll={() => user && void handleCloudSync(user, false)}
+            onConnectDrive={handleSignIn}
+            onRefreshLocalRides={refreshLocalRides}
+            onNotify={showToast}
+            onDeleteRide={handleDeleteRide}
+            onRidesPhotosSynced={handleRidesPhotosSynced}
+            isDark={isDark}
             layerStyle={layerStyle}
             onSelectPhoto={setSelectedPhoto}
           />
@@ -359,6 +602,26 @@ export default function App() {
             onRefresh={() => void refreshWeather()}
             gpsLat={tracker.gps.lat}
             gpsLng={tracker.gps.lng}
+          />
+        )}
+
+        {activeTab === 'settings' && (
+          <SettingsView
+            odometerTheme={odometerTheme}
+            onChangeOdometerTheme={handleChangeOdometerTheme}
+            odometerLayout={odometerLayout}
+            onChangeOdometerLayout={handleChangeOdometerLayout}
+            totalHistoryDistanceMeters={totalHistoryDistanceMeters}
+            themePreference={preference}
+            isDark={isDark}
+            onChangeThemePreference={(next) => void handleChangeTheme(next)}
+            autoPauseEnabled={tracker.autoPauseEnabled}
+            onToggleAutoPause={tracker.setAutoPauseEnabled}
+            wakeLockActive={tracker.wakeLockActive}
+            onToggleWakeLock={(enabled) => void tracker.toggleWakeLock(enabled)}
+            batterySaverMode={batterySaverMode}
+            onToggleBatterySaver={handleToggleBatterySaver}
+            onBackToOdometer={() => setActiveTab('odometer')}
           />
         )}
       </main>
@@ -378,7 +641,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Geolocated Photo Viewer Modal */}
+      {/* Geolocated Photo & Video Viewer Modal */}
       {selectedPhoto && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
@@ -388,24 +651,61 @@ export default function App() {
             className="max-w-lg w-full rounded-2xl overflow-hidden border border-slate-700 bg-slate-900 text-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="relative bg-black max-h-[65vh] flex items-center justify-center">
-              <img
-                src={selectedPhoto.dataUrl}
-                alt={selectedPhoto.caption || 'Foto geolocalizada'}
-                referrerPolicy="no-referrer"
-                className="max-h-[65vh] w-auto object-contain"
-              />
+            <div className="relative bg-black min-h-[220px] max-h-[65vh] flex items-center justify-center">
+              {selectedPhoto.mediaType === 'video' ? (
+                selectedVideoUrl ? (
+                  <video
+                    src={selectedVideoUrl}
+                    poster={selectedPhoto.dataUrl}
+                    controls
+                    autoPlay
+                    playsInline
+                    className="max-h-[65vh] w-full object-contain"
+                  />
+                ) : (
+                  <div className="relative w-full flex flex-col items-center justify-center p-6 text-center space-y-3">
+                    <img
+                      src={selectedPhoto.dataUrl}
+                      alt={selectedPhoto.caption || 'Video en ruta'}
+                      className="max-h-[45vh] w-auto object-contain opacity-45 rounded-lg"
+                    />
+                    {loadingVideo ? (
+                      <p className="text-xs font-semibold text-sky-300">Cargando video...</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {videoError && <p className="text-xs text-amber-300">{videoError}</p>}
+                        {selectedPhoto.driveFileId && !driveToken && (
+                          <GoogleSignInButton
+                            compact
+                            label="Conectar Google Drive"
+                            onClick={() => void handleSignIn()}
+                          />
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              ) : (
+                <img
+                  src={selectedPhoto.dataUrl}
+                  alt={selectedPhoto.caption || 'Foto geolocalizada'}
+                  referrerPolicy="no-referrer"
+                  className="max-h-[65vh] w-auto object-contain"
+                />
+              )}
               <button
                 type="button"
                 onClick={() => setSelectedPhoto(null)}
-                aria-label="Cerrar foto"
+                aria-label="Cerrar"
                 className="absolute top-3 right-3 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
             <div className="p-4 space-y-1">
-              <p className="text-sm font-bold">{selectedPhoto.caption || 'Foto en ruta'}</p>
+              <p className="text-sm font-bold">
+                {selectedPhoto.caption || (selectedPhoto.mediaType === 'video' ? 'Video en ruta' : 'Foto en ruta')}
+              </p>
               <p className="text-xs text-slate-300 font-mono tabular-nums">
                 {selectedPhoto.lat.toFixed(5)}, {selectedPhoto.lng.toFixed(5)} · Altitud {selectedPhoto.altitudeM} m ·{' '}
                 {new Date(selectedPhoto.capturedAt).toLocaleString('es-AR')}

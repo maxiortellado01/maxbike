@@ -22,7 +22,7 @@ export function getTilesForBbox(
   bbox: [number, number, number, number],
   minZoom: number,
   maxZoom: number,
-  maxTilesCap = 2400
+  maxTilesCap = 5000
 ): TileCoord[] {
   const [south, west, north, east] = bbox;
   const tiles: TileCoord[] = [];

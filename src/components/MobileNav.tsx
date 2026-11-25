@@ -1,5 +1,5 @@
 import React from 'react';
-import { CloudRain, Gauge, History, Map } from 'lucide-react';
+import { CloudRain, Gauge, History, Map, Settings } from 'lucide-react';
 import type { AppTab } from '../types/ride';
 
 interface MobileNavProps {
@@ -14,6 +14,7 @@ export const MobileNav: React.FC<MobileNavProps> = ({ activeTab, onSelectTab, al
     { id: 'map', label: 'Mapa', icon: <Map className="w-5 h-5" /> },
     { id: 'history', label: 'Historial', icon: <History className="w-5 h-5" /> },
     { id: 'weather', label: 'Clima', icon: <CloudRain className="w-5 h-5" />, badge: alertCount },
+    { id: 'settings', label: 'Ajustes', icon: <Settings className="w-5 h-5" /> },
   ];
 
   return (
@@ -21,7 +22,7 @@ export const MobileNav: React.FC<MobileNavProps> = ({ activeTab, onSelectTab, al
       aria-label="Navegación móvil"
       className="md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#090E17]/95 backdrop-blur-md pb-safe"
     >
-      <div className="grid grid-cols-4 h-16 items-center">
+      <div className="grid grid-cols-5 h-16 items-center">
         {tabs.map((tab) => {
           const isActive = activeTab === tab.id;
           return (

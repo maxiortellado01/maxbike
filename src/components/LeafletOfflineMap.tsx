@@ -18,7 +18,46 @@ interface LeafletOfflineMapProps {
   fitBoundsTrigger?: number;
   centerGpsTrigger?: number;
   onSelectPhoto?: (photo: RidePhoto) => void;
+  onViewChange?: (view: { lat: number; lng: number; zoom: number }) => void;
   className?: string;
+}
+
+async function renderParentTileFallback(
+  layer: MapLayerStyle,
+  z: number,
+  x: number,
+  y: number
+): Promise<string | null> {
+  for (let dz = 1; dz <= 8 && z - dz >= 3; dz++) {
+    const pz = z - dz;
+    const scale = 1 << dz;
+    const px = Math.floor(x / scale);
+    const py = Math.floor(y / scale);
+    const parentBlob = await getTileBlob(makeTileKey(layer, pz, px, py));
+    if (!parentBlob) continue;
+
+    try {
+      const bitmap = await createImageBitmap(parentBlob);
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 256;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        bitmap.close();
+        return null;
+      }
+      const subX = x % scale;
+      const subY = y % scale;
+      const sw = bitmap.width / scale;
+      const sh = bitmap.height / scale;
+      ctx.drawImage(bitmap, subX * sw, subY * sh, sw, sh, 0, 0, 256, 256);
+      bitmap.close();
+      return canvas.toDataURL('image/png');
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 function createOfflineFallbackTileDataUrl(z: number, x: number, y: number, isDark: boolean): string {
@@ -47,6 +86,7 @@ export const LeafletOfflineMap: React.FC<LeafletOfflineMapProps> = ({
   fitBoundsTrigger = 0,
   centerGpsTrigger = 0,
   onSelectPhoto,
+  onViewChange,
   className = 'h-[420px] w-full',
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -62,9 +102,11 @@ export const LeafletOfflineMap: React.FC<LeafletOfflineMapProps> = ({
   const offlineOnlyRef = useRef(offlineOnly);
   const layerStyleRef = useRef(layerStyle);
   const isDarkRef = useRef(isDark);
+  const onViewChangeRef = useRef(onViewChange);
   offlineOnlyRef.current = offlineOnly;
   layerStyleRef.current = layerStyle;
   isDarkRef.current = isDark;
+  onViewChangeRef.current = onViewChange;
 
   // Initialize Leaflet Map once
   useEffect(() => {
@@ -93,7 +135,7 @@ export const LeafletOfflineMap: React.FC<LeafletOfflineMapProps> = ({
         const key = makeTileKey(currentStyle, coords.z, coords.x, coords.y);
 
         void getTileBlob(key)
-          .then((blob) => {
+          .then(async (blob) => {
             if (blob) {
               const objUrl = URL.createObjectURL(blob);
               tile.onload = () => {
@@ -115,13 +157,30 @@ export const LeafletOfflineMap: React.FC<LeafletOfflineMapProps> = ({
             }
 
             if (offlineOnlyRef.current || !navigator.onLine) {
-              tile.onload = () => done(undefined, tile);
-              tile.src = createOfflineFallbackTileDataUrl(
+              const parentDataUrl = await renderParentTileFallback(
+                currentStyle,
                 coords.z,
                 coords.x,
-                coords.y,
-                isDarkRef.current
+                coords.y
               );
+              tile.onload = () => done(undefined, tile);
+              tile.onerror = () => {
+                tile.src = createOfflineFallbackTileDataUrl(
+                  coords.z,
+                  coords.x,
+                  coords.y,
+                  isDarkRef.current
+                );
+                done(undefined, tile);
+              };
+              tile.src =
+                parentDataUrl ||
+                createOfflineFallbackTileDataUrl(
+                  coords.z,
+                  coords.x,
+                  coords.y,
+                  isDarkRef.current
+                );
               return;
             }
 
@@ -162,11 +221,23 @@ export const LeafletOfflineMap: React.FC<LeafletOfflineMapProps> = ({
     layer.addTo(map);
     const photoGroup = L.layerGroup().addTo(map);
 
+    const emitView = () => {
+      const c = map.getCenter();
+      onViewChangeRef.current?.({
+        lat: c.lat,
+        lng: c.lng,
+        zoom: map.getZoom(),
+      });
+    };
+    map.on('moveend zoomend', emitView);
+    emitView();
+
     mapRef.current = map;
     tileLayerRef.current = layer;
     photoLayerGroupRef.current = photoGroup;
 
     return () => {
+      map.off('moveend zoomend', emitView);
       map.remove();
       mapRef.current = null;
       tileLayerRef.current = null;

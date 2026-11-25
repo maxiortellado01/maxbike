@@ -1,8 +1,37 @@
 export type ThemePreference = 'auto' | 'light' | 'dark';
 
+export type OdometerThemeId = 'classic' | 'casio' | 'neon' | 'rally' | 'titanium';
+
+export type OdometerMetricId =
+  | 'speed'
+  | 'distance'
+  | 'total_km'
+  | 'avg_speed'
+  | 'max_speed'
+  | 'moving_time'
+  | 'elapsed_time'
+  | 'altitude'
+  | 'elevation'
+  | 'grade';
+
+export type OdometerLayoutPresetId =
+  | 'standard'
+  | 'speed_focus'
+  | 'touring'
+  | 'training'
+  | 'minimal'
+  | 'custom';
+
+export interface OdometerLayoutConfig {
+  presetId: OdometerLayoutPresetId;
+  heroMetrics: OdometerMetricId[]; // 1 or 2 metrics
+  secondaryMetrics: OdometerMetricId[]; // 0..N ordered metrics
+  baseTotalKm: number; // Optional starting odometer mileage prior to using the app
+}
+
 export type MapLayerStyle = 'standard' | 'topo';
 
-export type AppTab = 'odometer' | 'map' | 'history' | 'weather';
+export type AppTab = 'odometer' | 'map' | 'history' | 'weather' | 'settings';
 
 export interface TrackPoint {
   lat: number;
@@ -23,6 +52,10 @@ export interface RidePhoto {
   caption: string;
   dataUrl: string;
   capturedAt: number;
+  mediaType?: 'photo' | 'video';
+  durationSec?: number;
+  driveFileId?: string;
+  mimeType?: string;
 }
 
 export interface Ride {
@@ -46,6 +79,8 @@ export interface Ride {
   trackPoints: TrackPoint[];
   synced: boolean;
   createdAtMs: number;
+  driveFolderId?: string;
+  driveSyncedAt?: number;
 }
 
 export interface WeatherAlert {

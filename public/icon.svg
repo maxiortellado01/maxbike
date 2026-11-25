@@ -1,8 +1,29 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <rect width="512" height="512" rx="112" fill="#090E17"/>
-  <path d="M72 356L172 228L252 308L332 178L440 356H72Z" fill="#0F172A" stroke="#38BDF8" stroke-width="18" stroke-linejoin="round"/>
-  <circle cx="176" cy="340" r="56" stroke="#FB923C" stroke-width="20"/>
-  <circle cx="348" cy="340" r="56" stroke="#FB923C" stroke-width="20"/>
-  <path d="M176 340L244 246H316L348 340M244 246L262 340H176" stroke="#F8FAFC" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="332" cy="178" r="18" fill="#38BDF8"/>
+  <!-- Sleek road bike tires & rims -->
+  <circle cx="164" cy="288" r="66" stroke="#F8FAFC" stroke-width="14"/>
+  <circle cx="348" cy="288" r="66" stroke="#F8FAFC" stroke-width="14"/>
+  <circle cx="164" cy="288" r="46" stroke="#38BDF8" stroke-width="3" stroke-opacity="0.45"/>
+  <circle cx="348" cy="288" r="46" stroke="#38BDF8" stroke-width="3" stroke-opacity="0.45"/>
+  <!-- Racing road diamond frame + aero fork -->
+  <path
+    d="M164 288 L242 288 L314 194 L216 194 L164 288 M242 288 L206 160 M310 182 L348 288"
+    stroke="#38BDF8"
+    stroke-width="15"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- Aero stem and curved road drop handlebars -->
+  <path
+    d="M310 182 L305 158 L336 158 C366 158 368 206 336 206 L322 206"
+    stroke="#F8FAFC"
+    stroke-width="14"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- Racing saddle & crankset accent -->
+  <path d="M178 160 L224 160" stroke="#FB923C" stroke-width="14" stroke-linecap="round"/>
+  <circle cx="242" cy="288" r="14" fill="#FB923C"/>
+  <circle cx="164" cy="288" r="10" fill="#38BDF8"/>
+  <circle cx="348" cy="288" r="10" fill="#38BDF8"/>
 </svg>

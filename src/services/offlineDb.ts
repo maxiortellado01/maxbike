@@ -1,13 +1,37 @@
-import type { DownloadedRegionMeta, MapLayerStyle, Ride, RidePhoto, WeatherSnapshot } from '../types/ride';
+import type { DownloadedRegionMeta, MapLayerStyle, Ride, RidePhoto, TrackPoint, WeatherSnapshot } from '../types/ride';
 
 const DB_NAME = 'pedalsur_offline_db';
-const DB_VERSION = 1;
+const DB_VERSION = 3;
+
+export interface ActiveRideDraft {
+  id: 'current';
+  rideId: string;
+  status: 'recording' | 'paused';
+  startedAt: number;
+  pausedAt: number | null;
+  pausedAccumMs: number;
+  movingAccumMs: number;
+  lastMovingTickTs: number | null;
+  trackPoints: TrackPoint[];
+  photos: RidePhoto[];
+  autoPauseEnabled: boolean;
+  updatedAt: number;
+}
 
 export interface StoredTile {
   key: string; // `${layer}/${z}/${x}/${y}`
   layer: MapLayerStyle;
   regionId: string;
   blob: Blob;
+  sizeBytes: number;
+  storedAt: number;
+}
+
+export interface StoredVideoBlob {
+  id: string; // matches RidePhoto.id
+  rideId: string;
+  blob: Blob;
+  mimeType: string;
   sizeBytes: number;
   storedAt: number;
 }
@@ -36,6 +60,13 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains('weatherCache')) {
         db.createObjectStore('weatherCache', { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains('videoBlobs')) {
+        const videoStore = db.createObjectStore('videoBlobs', { keyPath: 'id' });
+        videoStore.createIndex('rideId', 'rideId', { unique: false });
+      }
+      if (!db.objectStoreNames.contains('activeRideDraft')) {
+        db.createObjectStore('activeRideDraft', { keyPath: 'id' });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -134,18 +165,27 @@ export async function getAllRidesLocal(): Promise<Ride[]> {
 export async function deleteRideLocal(rideId: string): Promise<void> {
   const db = await openDb();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(['rides', 'photos'], 'readwrite');
+    const tx = db.transaction(['rides', 'photos', 'videoBlobs'], 'readwrite');
     tx.objectStore('rides').delete(rideId);
-    const photoStore = tx.objectStore('photos');
-    const index = photoStore.index('rideId');
-    const cursorReq = index.openCursor(IDBKeyRange.only(rideId));
-    cursorReq.onsuccess = () => {
-      const cursor = cursorReq.result;
+
+    const photoCursor = tx.objectStore('photos').index('rideId').openCursor(IDBKeyRange.only(rideId));
+    photoCursor.onsuccess = () => {
+      const cursor = photoCursor.result;
       if (cursor) {
         cursor.delete();
         cursor.continue();
       }
     };
+
+    const videoCursor = tx.objectStore('videoBlobs').index('rideId').openCursor(IDBKeyRange.only(rideId));
+    videoCursor.onsuccess = () => {
+      const cursor = videoCursor.result;
+      if (cursor) {
+        cursor.delete();
+        cursor.continue();
+      }
+    };
+
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
@@ -176,6 +216,88 @@ export async function getPhotosForRideLocal(rideId: string): Promise<RidePhoto[]
   });
 }
 
+export async function saveVideoBlobLocal(id: string, rideId: string, blob: Blob): Promise<void> {
+  const db = await openDb();
+  const record: StoredVideoBlob = {
+    id,
+    rideId,
+    blob,
+    mimeType: blob.type || 'video/mp4',
+    sizeBytes: blob.size,
+    storedAt: Date.now(),
+  };
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('videoBlobs', 'readwrite');
+    tx.objectStore('videoBlobs').put(record);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function getVideoBlobLocal(id: string): Promise<Blob | null> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('videoBlobs', 'readonly');
+    const req = tx.objectStore('videoBlobs').get(id);
+    req.onsuccess = () => {
+      const record = req.result as StoredVideoBlob | undefined;
+      resolve(record ? record.blob : null);
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export interface PhotoPinMeta {
+  id: string;
+  rideId: string;
+  lat: number;
+  lng: number;
+  altitudeM: number;
+  caption: string;
+  capturedAt: number;
+  mediaType?: 'photo' | 'video';
+}
+
+export async function getAllPhotoPinsLocal(): Promise<PhotoPinMeta[]> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('photos', 'readonly');
+    const store = tx.objectStore('photos');
+    const pins: PhotoPinMeta[] = [];
+    const cursorReq = store.openCursor();
+    cursorReq.onsuccess = () => {
+      const cursor = cursorReq.result;
+      if (cursor) {
+        const p = cursor.value as RidePhoto;
+        pins.push({
+          id: p.id,
+          rideId: p.rideId,
+          lat: p.lat,
+          lng: p.lng,
+          altitudeM: p.altitudeM,
+          caption: p.caption,
+          capturedAt: p.capturedAt,
+          mediaType: p.mediaType,
+        });
+        cursor.continue();
+      } else {
+        resolve(pins);
+      }
+    };
+    cursorReq.onerror = () => reject(cursorReq.error);
+  });
+}
+
+export async function getPhotoByIdLocal(photoId: string): Promise<RidePhoto | null> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('photos', 'readonly');
+    const req = tx.objectStore('photos').get(photoId);
+    req.onsuccess = () => resolve((req.result as RidePhoto | undefined) || null);
+    req.onerror = () => reject(req.error);
+  });
+}
+
 export async function saveWeatherCache(snapshot: WeatherSnapshot): Promise<void> {
   const db = await openDb();
   return new Promise((resolve, reject) => {
@@ -196,6 +318,36 @@ export async function getWeatherCache(): Promise<WeatherSnapshot | null> {
       resolve(res ? { ...res, fromCache: true } : null);
     };
     req.onerror = () => reject(req.error);
+  });
+}
+
+export async function saveActiveRideDraft(draft: ActiveRideDraft): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('activeRideDraft', 'readwrite');
+    tx.objectStore('activeRideDraft').put(draft);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function getActiveRideDraft(): Promise<ActiveRideDraft | null> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('activeRideDraft', 'readonly');
+    const req = tx.objectStore('activeRideDraft').get('current');
+    req.onsuccess = () => resolve((req.result as ActiveRideDraft | undefined) || null);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function clearActiveRideDraft(): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('activeRideDraft', 'readwrite');
+    tx.objectStore('activeRideDraft').delete('current');
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
   });
 }
 

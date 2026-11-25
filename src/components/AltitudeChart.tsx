@@ -215,17 +215,24 @@ export const AltitudeChart: React.FC<AltitudeChartProps> = ({
             points={linePoints}
           />
 
-          {/* Photo Markers on Curve */}
+          {/* Photo & Video Markers on Curve */}
           {photoMarkers.map((m, idx) => {
             const cx = padL + (m.xPct / 100) * plotW;
             const cy = padT + (m.yPct / 100) * plotH;
+            const isVideo = m.photo.mediaType === 'video';
             return (
               <g
                 key={m.photo.id || idx}
                 className="cursor-pointer"
                 onClick={() => onSelectPhoto?.(m.photo)}
               >
-                <circle cx={cx} cy={cy} r="7" className="fill-orange-500 stroke-white dark:stroke-slate-900" strokeWidth="2" />
+                <circle
+                  cx={cx}
+                  cy={cy}
+                  r="7"
+                  className={`${isVideo ? 'fill-sky-500' : 'fill-orange-500'} stroke-white dark:stroke-slate-900`}
+                  strokeWidth="2"
+                />
               </g>
             );
           })}
@@ -269,7 +276,7 @@ export const AltitudeChart: React.FC<AltitudeChartProps> = ({
         {photos.length > 0 && (
           <div className="mt-2 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
             <Camera className="w-3.5 h-3.5 text-orange-500" />
-            <span>Tocá los puntos naranjas en la curva para ver fotos geolocalizadas</span>
+            <span>Tocá los puntos en la curva para ver fotos o videos geolocalizados</span>
           </div>
         )}
       </div>

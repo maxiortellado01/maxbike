@@ -1,7 +1,9 @@
 import React from 'react';
 import type { User } from 'firebase/auth';
-import { LogIn, LogOut, RefreshCw } from 'lucide-react';
+import { LogOut, RefreshCw } from 'lucide-react';
 import type { AppTab } from '../types/ride';
+import { GoogleSignInButton } from './GoogleSignInButton';
+import { MaxBikeLogo } from './MaxBikeLogo';
 
 interface HeaderProps {
   activeTab: AppTab;
@@ -18,6 +20,7 @@ const NAV_ITEMS: { id: AppTab; label: string }[] = [
   { id: 'map', label: 'Mapa' },
   { id: 'history', label: 'Historial' },
   { id: 'weather', label: 'Clima' },
+  { id: 'settings', label: 'Ajustes' },
 ];
 
 export const Header: React.FC<HeaderProps> = ({
@@ -31,14 +34,15 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-[#090E17]/90 backdrop-blur-md">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
-        {/* Zone 1: Single-line Brand Wordmark */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4 sm:gap-8">
+        {/* Zone 1: Road Bike Brand Logo + MaxBike Below */}
         <button
           type="button"
           onClick={() => onSelectTab('odometer')}
-          className="font-display text-lg font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-500 rounded-md"
+          aria-label="MaxBike - Ir al odómetro"
+          className="shrink-0 focus-visible:outline-2 focus-visible:outline-sky-500 rounded-lg px-0.5 py-0.5"
         >
-          MaxBike
+          <MaxBikeLogo compact />
         </button>
 
         {/* Zone 2: 4 Single-line Text Nav Links */}
@@ -90,14 +94,7 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             </div>
           ) : (
-            <button
-              type="button"
-              onClick={onSignIn}
-              className="inline-flex items-center gap-2 min-h-[40px] rounded-xl bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-700 transition-colors whitespace-nowrap shrink-0"
-            >
-              <LogIn className="w-3.5 h-3.5" />
-              Iniciar sesión
-            </button>
+            <GoogleSignInButton compact label="Iniciar sesión" onClick={onSignIn} />
           )}
         </div>
       </div>

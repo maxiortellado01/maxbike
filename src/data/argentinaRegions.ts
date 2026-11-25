@@ -8,19 +8,19 @@ export const ARGENTINA_REGIONS: ArgentinaRegionDef[] = [
     id: 'argentina-base',
     name: 'Argentina — Mapa Base Nacional',
     category: 'national',
-    subtitle: 'Todo el territorio nacional y rutas troncales (zoom 4–7)',
+    subtitle: 'Todo el país y corredores troncales (zoom 4–8)',
     bbox: [-55.2, -73.6, -21.7, -53.6],
     minZoom: 4,
-    maxZoom: 7,
+    maxZoom: 8,
   },
   {
     id: 'caba',
     name: 'Ciudad Autónoma de Buenos Aires',
     category: 'province',
-    subtitle: 'Detalle urbano y ciclovías (zoom 10–14)',
+    subtitle: 'Calles principales, barrios y avenidas (zoom 10–15)',
     bbox: [-34.71, -58.54, -34.52, -58.33],
     minZoom: 10,
-    maxZoom: 14,
+    maxZoom: 15,
   },
   {
     id: 'buenos-aires',
@@ -232,16 +232,31 @@ export const ARGENTINA_REGIONS: ArgentinaRegionDef[] = [
 ];
 
 export function buildLocalGpsRegion(lat: number, lng: number): ArgentinaRegionDef {
-  const dLat = 0.14;
-  const dLng = 0.18;
+  return buildMapAreaHdRegion(lat, lng, 10, true, 'local-gps-hd', 'Mi Zona GPS (Calles y alturas)');
+}
+
+export function buildMapAreaHdRegion(
+  lat: number,
+  lng: number,
+  radiusKm: 10 | 18 | 30,
+  includeAlturasZ16: boolean,
+  customId?: string,
+  customName?: string
+): ArgentinaRegionDef {
+  const dLat = radiusKm / 111;
+  const cosLat = Math.max(0.35, Math.cos((lat * Math.PI) / 180));
+  const dLng = radiusKm / (111 * cosLat);
+  const maxZoom = includeAlturasZ16 && radiusKm <= 18 ? 16 : 15;
+  const areaLabel = `Radio ${radiusKm} km`;
+  const detailLabel = maxZoom === 16 ? 'calles, barrios, pueblos y alturas (zoom 11–16)' : 'calles, barrios y pueblos (zoom 11–15)';
   return {
-    id: 'local-gps-hd',
-    name: 'Mi Zona Actual (Alta Precisión)',
+    id: customId || `hd-area-${radiusKm}km-${lat.toFixed(2)}_${lng.toFixed(2)}`,
+    name: customName || `Zona Mapa HD (${areaLabel})`,
     category: 'local',
-    subtitle: 'Radio ~18 km alrededor de tu GPS con calles y senderos (zoom 11–14)',
+    subtitle: `Incluye ${detailLabel}`,
     bbox: [lat - dLat, lng - dLng, lat + dLat, lng + dLng],
     minZoom: 11,
-    maxZoom: 14,
+    maxZoom,
   };
 }
 

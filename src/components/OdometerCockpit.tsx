@@ -3,8 +3,10 @@ import {
   AlertTriangle,
   Camera,
   Check,
+  Lightbulb,
   Lock,
   Mountain,
+  Palette,
   Pause,
   Play,
   Square,
@@ -12,11 +14,21 @@ import {
   Unlock,
 } from 'lucide-react';
 import { ARGENTINA_REGIONS, detectProvinceFromCoords } from '../data/argentinaRegions';
+import { ODOMETER_METRICS_MAP } from '../data/odometerLayouts';
+import { getOdometerThemeName } from '../data/odometerThemes';
 import type { LiveGpsState, TrackerStatus } from '../hooks/useRideTracker';
 import { formatDistanceKm, formatDuration } from '../services/geoMath';
-import type { MapLayerStyle, RidePhoto, TrackPoint, WeatherSnapshot } from '../types/ride';
+import type {
+  MapLayerStyle,
+  OdometerLayoutConfig,
+  OdometerMetricId,
+  OdometerThemeId,
+  RidePhoto,
+  TrackPoint,
+  WeatherSnapshot,
+} from '../types/ride';
 import { AltitudeChart } from './AltitudeChart';
-import { LeafletOfflineMap } from './LeafletOfflineMap';
+import { VectorOfflineMap } from './VectorOfflineMap';
 
 interface OdometerCockpitProps {
   status: TrackerStatus;
@@ -48,6 +60,10 @@ interface OdometerCockpitProps {
   isDark: boolean;
   offlineOnlyMode: boolean;
   layerStyle: MapLayerStyle;
+  odometerTheme: OdometerThemeId;
+  odometerLayout: OdometerLayoutConfig;
+  totalHistoryDistanceMeters: number;
+  onOpenSettings?: () => void;
   onSelectPhoto: (photo: RidePhoto) => void;
 }
 
@@ -79,6 +95,10 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
   isDark,
   offlineOnlyMode,
   layerStyle,
+  odometerTheme,
+  odometerLayout,
+  totalHistoryDistanceMeters,
+  onOpenSettings,
   onSelectPhoto,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -92,6 +112,7 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
   const [savingRide, setSavingRide] = useState(false);
 
   const [hoverPoint, setHoverPoint] = useState<TrackPoint | null>(null);
+  const [casioBacklightOverride, setCasioBacklightOverride] = useState<boolean | null>(null);
 
   const handleOpenSaveModal = () => {
     const first = trackPoints[0];
@@ -135,6 +156,189 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
   const topAlert = weather?.alerts?.[0] || null;
   const provinces = ARGENTINA_REGIONS.filter((r) => r.category === 'province');
 
+  const casioGlow = casioBacklightOverride ?? isDark;
+  const isCasio = odometerTheme === 'casio';
+  const isNeon = odometerTheme === 'neon';
+  const isRally = odometerTheme === 'rally';
+  const isTitanium = odometerTheme === 'titanium';
+
+  const cardShellClass = isCasio
+    ? 'odo-casio-bezel rounded-2xl border p-4 sm:p-5 text-slate-200'
+    : isNeon
+      ? 'odo-neon-panel rounded-2xl border p-5 sm:p-6 text-slate-100'
+      : isRally
+        ? 'rounded-2xl border-2 border-slate-900 dark:border-amber-500/70 bg-amber-50 dark:bg-slate-950 p-5 sm:p-6 text-slate-900 dark:text-slate-100'
+        : isTitanium
+          ? 'odo-titanium-panel rounded-2xl border p-5 sm:p-6 text-slate-100'
+          : 'rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6';
+
+  const screenBoxClass = isCasio
+    ? `${casioGlow ? 'odo-casio-lcd-glow' : 'odo-casio-lcd'} rounded-xl border border-black/40 p-4 mt-3 font-mono`
+    : '';
+
+  const metaTextClass = isCasio
+    ? 'text-slate-300'
+    : isNeon
+      ? 'text-cyan-300/80'
+      : isRally
+        ? 'text-amber-900/80 dark:text-amber-300/85'
+        : isTitanium
+          ? 'text-slate-400'
+          : 'text-slate-500 dark:text-slate-400';
+
+  const smallToggleClass = (active: boolean) => {
+    if (isCasio) {
+      return active
+        ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+        : 'border-slate-600 bg-slate-800/70 text-slate-300';
+    }
+    if (isNeon) {
+      return active
+        ? 'border-cyan-400/70 bg-cyan-500/15 text-cyan-300'
+        : 'border-slate-700 bg-slate-900/70 text-slate-400';
+    }
+    if (isRally) {
+      return active
+        ? 'border-orange-600 bg-orange-600/15 text-orange-900 dark:text-amber-300'
+        : 'border-amber-300/80 dark:border-slate-700 text-slate-700 dark:text-slate-400';
+    }
+    if (isTitanium) {
+      return active
+        ? 'border-lime-400/60 bg-lime-500/15 text-lime-300'
+        : 'border-slate-700 bg-slate-900/70 text-slate-400';
+    }
+    return active
+      ? 'border-sky-500/40 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300'
+      : 'border-slate-200 dark:border-slate-700 text-slate-500';
+  };
+
+  const heroDividerClass = isCasio
+    ? 'border-[#162718]/25'
+    : isNeon
+      ? 'border-cyan-500/25'
+      : isRally
+        ? 'border-amber-300/80 dark:border-slate-800'
+        : isTitanium
+          ? 'border-slate-700/80'
+          : 'border-slate-100 dark:border-slate-800';
+
+  const labelClass = isCasio
+    ? 'text-[11px] font-bold uppercase tracking-wider text-[#1c321e]'
+    : isNeon
+      ? 'text-[11px] font-mono uppercase tracking-wider text-cyan-300/75'
+      : isRally
+        ? 'text-[11px] font-mono font-bold uppercase tracking-wide text-amber-900/80 dark:text-amber-400/80'
+        : isTitanium
+          ? 'text-[11px] font-mono uppercase tracking-wider text-slate-400'
+          : 'text-xs font-semibold text-slate-500 dark:text-slate-400';
+
+  const speedClass = isCasio
+    ? 'font-mono text-5xl sm:text-6xl font-black tabular-nums odo-casio-digit'
+    : isNeon
+      ? 'font-mono text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums odo-neon-cyan'
+      : isRally
+        ? 'font-mono text-5xl sm:text-6xl font-black tracking-tight tabular-nums text-slate-950 dark:text-white'
+        : isTitanium
+          ? 'font-display text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums text-white'
+          : 'font-display text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums text-slate-900 dark:text-white';
+
+  const distanceClass = isCasio
+    ? 'font-mono text-5xl sm:text-6xl font-black tabular-nums odo-casio-digit'
+    : isNeon
+      ? 'font-mono text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums odo-neon-pink'
+      : isRally
+        ? 'font-mono text-5xl sm:text-6xl font-black tracking-tight tabular-nums text-orange-600 dark:text-amber-400'
+        : isTitanium
+          ? 'font-display text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums text-lime-400'
+          : 'font-display text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums text-sky-600 dark:text-sky-400';
+
+  const unitClass = isCasio
+    ? 'text-xs font-bold uppercase text-[#1c321e]'
+    : isNeon
+      ? 'text-xs font-mono font-semibold text-cyan-200/70'
+      : isRally
+        ? 'text-xs font-mono font-bold text-amber-900/70 dark:text-slate-400'
+        : isTitanium
+          ? 'text-xs font-mono font-semibold text-slate-400'
+          : 'text-sm font-semibold text-slate-500 dark:text-slate-400';
+
+  const statLabelClass = isCasio
+    ? 'text-[10px] font-bold uppercase tracking-wider text-[#1e3521]'
+    : isNeon
+      ? 'text-[11px] font-mono text-slate-400'
+      : isRally
+        ? 'text-[11px] font-mono font-bold uppercase text-amber-900/75 dark:text-slate-400'
+        : isTitanium
+          ? 'text-[11px] font-mono text-slate-400'
+          : 'text-xs text-slate-500 dark:text-slate-400';
+
+  const statValueClass = isCasio
+    ? 'mt-0.5 text-lg sm:text-xl font-extrabold font-mono tabular-nums odo-casio-digit'
+    : isNeon
+      ? 'mt-0.5 text-lg sm:text-xl font-bold font-mono tabular-nums text-white'
+      : isRally
+        ? 'mt-0.5 text-lg sm:text-xl font-black font-mono tabular-nums text-slate-950 dark:text-white'
+        : isTitanium
+          ? 'mt-0.5 text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-100'
+          : 'mt-0.5 text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-white';
+
+  const primaryStartBtnClass = isCasio
+    ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+    : isNeon
+      ? 'bg-cyan-500 hover:bg-cyan-400 text-slate-950 shadow-[0_0_20px_rgba(34,211,238,0.35)]'
+      : isRally
+        ? 'bg-orange-600 hover:bg-orange-700 text-white'
+        : isTitanium
+          ? 'bg-lime-400 hover:bg-lime-300 text-slate-950'
+          : 'bg-sky-600 hover:bg-sky-700 text-white';
+
+  const lifetimeMeters =
+    (odometerLayout.baseTotalKm || 0) * 1000 + totalHistoryDistanceMeters + distanceMeters;
+  const lifetimeKm = lifetimeMeters / 1000;
+  const lifetimeKmFormatted =
+    lifetimeKm >= 100 ? lifetimeKm.toFixed(1) : lifetimeKm.toFixed(2);
+
+  const getMetricDisplay = (id: OdometerMetricId): { label: string; value: string; unit: string } => {
+    const meta = ODOMETER_METRICS_MAP[id];
+    const label = isCasio ? meta.casioLabel : meta.label;
+    switch (id) {
+      case 'speed':
+        return { label, value: gps.speedKmh.toFixed(1), unit: 'km/h' };
+      case 'distance':
+        return { label, value: formatDistanceKm(distanceMeters), unit: 'km' };
+      case 'total_km':
+        return { label, value: lifetimeKmFormatted, unit: 'km' };
+      case 'avg_speed':
+        return { label, value: avgSpeedKmh.toFixed(1), unit: 'km/h' };
+      case 'max_speed':
+        return { label, value: maxSpeedKmh.toFixed(1), unit: 'km/h' };
+      case 'moving_time':
+        return { label, value: formatDuration(movingSeconds), unit: '' };
+      case 'elapsed_time':
+        return { label, value: formatDuration(elapsedSeconds), unit: '' };
+      case 'altitude':
+        return { label, value: gps.altitudeM !== null ? `${gps.altitudeM} m` : '--', unit: '' };
+      case 'elevation':
+        return { label, value: `+${elevationGainM} / -${elevationLossM} m`, unit: '' };
+      case 'grade':
+        return {
+          label,
+          value: `${currentGradePct > 0 ? `+${currentGradePct}` : currentGradePct}%`,
+          unit: '',
+        };
+    }
+  };
+
+  const heroMetrics = odometerLayout.heroMetrics.length > 0 ? odometerLayout.heroMetrics : (['speed'] as OdometerMetricId[]);
+  const secondaryMetrics = odometerLayout.secondaryMetrics;
+  const isSingleHero = heroMetrics.length === 1;
+  const secondaryColsClass =
+    secondaryMetrics.length === 1
+      ? 'grid-cols-1'
+      : secondaryMetrics.length === 2 || secondaryMetrics.length === 4
+        ? 'grid-cols-2'
+        : 'grid-cols-3';
+
   return (
     <div className="space-y-5">
       {/* Real-Time Weather Alert Banner */}
@@ -171,10 +375,10 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
       {/* Desktop 2-Column Cockpit / Mobile Stacked Ergonomic Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* Left: Primary Speedometer, Odometer & Controls */}
-        <div className="lg:col-span-5 flex flex-col justify-between rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6">
+        <div className={`lg:col-span-5 flex flex-col justify-between ${cardShellClass}`}>
           <div>
             {/* Telemetry Meta Line (Zero-Pill) */}
-            <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <div className={`flex flex-wrap items-center justify-between gap-2 text-xs ${metaTextClass}`}>
               <div className="flex items-center gap-2 font-mono tabular-nums">
                 <span
                   className={`inline-block w-2 h-2 rounded-full ${
@@ -185,9 +389,11 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
                 <span aria-hidden="true">·</span>
                 <span>
                   {status === 'recording'
-                    ? gps.isNativeBackground
-                      ? 'Grabando (2do plano)'
-                      : 'Grabando'
+                    ? autoPauseEnabled && gps.hasLock && gps.speedKmh < 1.5
+                      ? 'Auto-pausado'
+                      : gps.isNativeBackground
+                        ? 'Grabando (2do plano)'
+                        : 'Grabando'
                     : status === 'paused'
                       ? 'En pausa'
                       : 'Listo'}
@@ -195,14 +401,26 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
               </div>
 
               <div className="flex items-center gap-1.5">
+                {isCasio && (
+                  <button
+                    type="button"
+                    onClick={() => setCasioBacklightOverride((prev) => !(prev ?? isDark))}
+                    title="Luz trasera EL Casio"
+                    aria-label="Luz trasera EL Casio"
+                    className={`min-h-[34px] px-2 rounded-lg text-[11px] font-semibold border inline-flex items-center gap-1 transition-colors ${smallToggleClass(
+                      casioGlow
+                    )}`}
+                  >
+                    <Lightbulb className="w-3.5 h-3.5" />
+                    Luz
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => onToggleAutoPause(!autoPauseEnabled)}
-                  className={`min-h-[34px] px-2.5 rounded-lg text-[11px] font-semibold border transition-colors ${
+                  className={`min-h-[34px] px-2.5 rounded-lg text-[11px] font-semibold border transition-colors ${smallToggleClass(
                     autoPauseEnabled
-                      ? 'border-sky-500/40 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300'
-                      : 'border-slate-200 dark:border-slate-700 text-slate-500'
-                  }`}
+                  )}`}
                 >
                   Auto-Pausa
                 </button>
@@ -211,89 +429,118 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
                   onClick={() => void onToggleWakeLock(!wakeLockActive)}
                   title="Mantener pantalla encendida"
                   aria-label="Mantener pantalla encendida"
-                  className={`min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg border transition-colors ${
+                  className={`min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg border transition-colors ${smallToggleClass(
                     wakeLockActive
-                      ? 'border-sky-500/40 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300'
-                      : 'border-slate-200 dark:border-slate-700 text-slate-500'
-                  }`}
+                  )}`}
                 >
                   {wakeLockActive ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
                 </button>
+                {onOpenSettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    title={`Tema actual: ${getOdometerThemeName(odometerTheme)}. Cambiar aspecto`}
+                    aria-label="Cambiar tema del odómetro"
+                    className={`min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg border transition-colors ${smallToggleClass(
+                      false
+                    )}`}
+                  >
+                    <Palette className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             </div>
 
-            {/* Dominant Hero Readout: Speed + Distance */}
-            <div className="mt-5 grid grid-cols-2 gap-4 pb-5 border-b border-slate-100 dark:border-slate-800">
-              <div>
-                <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">Velocidad actual</p>
-                <div className="mt-1 flex items-baseline gap-1.5">
-                  <span className="font-display text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums text-slate-900 dark:text-white">
-                    {gps.speedKmh.toFixed(1)}
-                  </span>
-                  <span className="text-sm font-semibold text-slate-500 dark:text-slate-400">km/h</span>
+            {isCasio && (
+              <div className="mt-2.5 flex items-center justify-between text-[10px] font-mono uppercase tracking-widest text-slate-400 px-1">
+                <span>MAXBIKE CHRONO · WATER RESIST</span>
+                <span>ILLUMINATOR</span>
+              </div>
+            )}
+
+            {/* Display Screen Container (Casio LCD screen or seamless panel) */}
+            <div className={screenBoxClass}>
+              {/* Dominant Hero Readout (1 or 2 user-configured primary metrics) */}
+              <div
+                className={`${isCasio ? '' : 'mt-5'} grid ${
+                  isSingleHero ? 'grid-cols-1' : 'grid-cols-2'
+                } gap-4 pb-5 ${secondaryMetrics.length > 0 ? `border-b ${heroDividerClass}` : ''}`}
+              >
+                {heroMetrics.map((metricId, idx) => {
+                  const metric = getMetricDisplay(metricId);
+                  const baseHeroClass = idx === 0 ? speedClass : distanceClass;
+                  const sizedHeroClass = isSingleHero
+                    ? baseHeroClass.replace('text-5xl sm:text-6xl', 'text-6xl sm:text-7xl')
+                    : baseHeroClass;
+                  return (
+                    <div key={metricId}>
+                      <p className={labelClass}>{metric.label}</p>
+                      <div className="mt-1 flex items-baseline gap-1.5 flex-wrap">
+                        <span className={sizedHeroClass}>{metric.value}</span>
+                        {metric.unit && <span className={unitClass}>{metric.unit}</span>}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Secondary Telemetry Grid (Ordered & Customized by User) */}
+              {secondaryMetrics.length > 0 && (
+                <div className={`mt-4 grid ${secondaryColsClass} gap-y-4 gap-x-3`}>
+                  {secondaryMetrics.map((metricId) => {
+                    const metric = getMetricDisplay(metricId);
+                    const isCompactText = metricId === 'elevation';
+                    return (
+                      <div key={metricId} className="min-w-0">
+                        <p className={`${statLabelClass} flex items-center gap-1 truncate`}>
+                          {metricId === 'altitude' && (
+                            <Mountain
+                              className={`w-3.5 h-3.5 shrink-0 ${
+                                isCasio
+                                  ? 'text-[#132115]'
+                                  : isNeon
+                                    ? 'text-cyan-400'
+                                    : isRally
+                                      ? 'text-orange-600 dark:text-amber-400'
+                                      : isTitanium
+                                        ? 'text-lime-400'
+                                        : 'text-sky-600 dark:text-sky-400'
+                              }`}
+                            />
+                          )}
+                          <span className="truncate">{metric.label}</span>
+                        </p>
+                        <p
+                          className={`${statValueClass} ${
+                            isCompactText ? 'text-base sm:text-lg' : ''
+                          } truncate`}
+                        >
+                          {metric.value}
+                          {metric.unit ? (
+                            <>
+                              {' '}
+                              <span
+                                className={`text-[11px] font-normal ${
+                                  isCasio ? 'text-[#1c321e]' : 'opacity-65'
+                                }`}
+                              >
+                                {metric.unit}
+                              </span>
+                            </>
+                          ) : null}
+                        </p>
+                      </div>
+                    );
+                  })}
                 </div>
-              </div>
-
-              <div>
-                <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">Distancia GPS</p>
-                <div className="mt-1 flex items-baseline gap-1.5">
-                  <span className="font-display text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums text-sky-600 dark:text-sky-400">
-                    {formatDistanceKm(distanceMeters)}
-                  </span>
-                  <span className="text-sm font-semibold text-slate-500 dark:text-slate-400">km</span>
-                </div>
-              </div>
+              )}
             </div>
 
-            {/* Secondary Telemetry Grid (Tabular Numerals) */}
-            <div className="mt-5 grid grid-cols-3 gap-y-5 gap-x-3">
-              <div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">Tiempo mov.</p>
-                <p className="mt-0.5 text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
-                  {formatDuration(movingSeconds)}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">Vel. promedio</p>
-                <p className="mt-0.5 text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
-                  {avgSpeedKmh.toFixed(1)} <span className="text-xs font-normal text-slate-500">km/h</span>
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">Vel. máxima</p>
-                <p className="mt-0.5 text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
-                  {maxSpeedKmh.toFixed(1)} <span className="text-xs font-normal text-slate-500">km/h</span>
-                </p>
-              </div>
-
-              <div>
-                <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1">
-                  <Mountain className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
-                  Altitud
-                </p>
-                <p className="mt-0.5 text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
-                  {gps.altitudeM !== null ? `${gps.altitudeM} m` : '--'}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">Desnivel + / -</p>
-                <p className="mt-0.5 text-base sm:text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-white">
-                  +{elevationGainM} / -{elevationLossM} m
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">Pendiente</p>
-                <p className="mt-0.5 text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
-                  {currentGradePct > 0 ? `+${currentGradePct}` : currentGradePct}%
-                </p>
-              </div>
-            </div>
-
-            {/* In-Ride Captured Photos Strip */}
+            {/* In-Ride Captured Photos & Videos Strip */}
             {photos.length > 0 && (
-              <div className="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800">
-                <p className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-2">
-                  Fotos geolocalizadas ({photos.length})
+              <div className={`mt-5 pt-4 border-t ${heroDividerClass}`}>
+                <p className={`text-xs font-semibold mb-2 ${isCasio || isNeon || isTitanium ? 'text-slate-200' : 'text-slate-600 dark:text-slate-300'}`}>
+                  Fotos y videos geolocalizados ({photos.length})
                 </p>
                 <div className="flex items-center gap-2 overflow-x-auto pb-1">
                   {photos.map((photo) => (
@@ -301,14 +548,19 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
                       key={photo.id}
                       type="button"
                       onClick={() => onSelectPhoto(photo)}
-                      className="relative w-16 h-16 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 shrink-0"
+                      className="relative w-16 h-16 rounded-xl overflow-hidden border border-slate-500/40 shrink-0"
                     >
                       <img
                         src={photo.dataUrl}
-                        alt={photo.caption || 'Foto en ruta'}
+                        alt={photo.caption || 'Recuerdo en ruta'}
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
                       />
+                      {photo.mediaType === 'video' && (
+                        <span className="absolute inset-0 flex items-center justify-center bg-black/35">
+                          <Play className="w-5 h-5 text-white fill-white" />
+                        </span>
+                      )}
                     </button>
                   ))}
                 </div>
@@ -317,12 +569,11 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
           </div>
 
           {/* Primary Ergonomic Thumb-Zone Ride Controls */}
-          <div className="mt-6 pt-5 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+          <div className={`mt-6 pt-5 border-t ${heroDividerClass} space-y-2.5`}>
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*"
-              capture="environment"
+              accept="image/*,video/*"
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];
@@ -337,7 +588,7 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
               <button
                 type="button"
                 onClick={onStart}
-                className="w-full min-h-[52px] rounded-2xl bg-sky-600 hover:bg-sky-700 text-white font-display text-base font-bold flex items-center justify-center gap-2.5 shadow-sm active:scale-[0.99] transition-all"
+                className={`w-full min-h-[52px] rounded-2xl ${primaryStartBtnClass} font-display text-base font-bold flex items-center justify-center gap-2.5 shadow-sm active:scale-[0.99] transition-all`}
               >
                 <Play className="w-5 h-5 fill-current" />
                 Iniciar recorrido GPS
@@ -357,7 +608,7 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
                   <button
                     type="button"
                     onClick={onResume}
-                    className="col-span-5 min-h-[50px] rounded-2xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors"
+                    className={`col-span-5 min-h-[50px] rounded-2xl ${primaryStartBtnClass} font-bold text-sm flex items-center justify-center gap-2 transition-colors`}
                   >
                     <Play className="w-4 h-4 fill-current" />
                     Reanudar
@@ -367,10 +618,14 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="col-span-3 min-h-[50px] rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 font-semibold text-xs flex flex-col items-center justify-center gap-0.5 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+                  className={`col-span-3 min-h-[50px] rounded-2xl border font-semibold text-xs flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                    isCasio || isNeon || isTitanium
+                      ? 'border-slate-600 bg-slate-800/90 text-slate-100 hover:bg-slate-700'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700'
+                  }`}
                 >
                   <Camera className="w-4 h-4 text-orange-500" />
-                  <span>Foto</span>
+                  <span>Foto/Vid</span>
                 </button>
 
                 <button
@@ -385,14 +640,14 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
             )}
 
             {status !== 'idle' && (
-              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 pt-1">
+              <div className={`flex items-center justify-between text-xs pt-1 ${metaTextClass}`}>
                 <span className="font-mono tabular-nums">
                   Total {formatDuration(elapsedSeconds)} · {trackPoints.length} pts GPS
                 </span>
                 <button
                   type="button"
                   onClick={onDiscard}
-                  className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 hover:underline font-medium"
+                  className="inline-flex items-center gap-1 text-rose-500 hover:underline font-medium"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   Descartar
@@ -405,7 +660,7 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
         {/* Right: Live Map + Elevation Curve */}
         <div className="lg:col-span-7 flex flex-col gap-5">
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2">
-            <LeafletOfflineMap
+            <VectorOfflineMap
               layerStyle={layerStyle}
               offlineOnly={offlineOnlyMode}
               isDark={isDark}
@@ -429,14 +684,18 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
         </div>
       </div>
 
-      {/* Add Photo Caption Modal */}
+      {/* Add Photo or Video Caption Modal */}
       {pendingPhotoFile && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
           <form
             onSubmit={handleConfirmPhoto}
             className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4 shadow-xl"
           >
-            <h3 className="text-lg font-bold text-slate-900 dark:text-white">Adjuntar foto geolocalizada</h3>
+            <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+              {pendingPhotoFile.type.startsWith('video/')
+                ? 'Adjuntar video geolocalizado'
+                : 'Adjuntar foto geolocalizada'}
+            </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
               {gps.lat !== null && gps.lng !== null
                 ? `Ubicación: ${gps.lat.toFixed(5)}, ${gps.lng.toFixed(5)} · Altitud ${gps.altitudeM ?? 0} m`
@@ -471,7 +730,7 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
                 disabled={savingPhoto}
                 className="flex-1 min-h-[44px] rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-sm font-semibold disabled:opacity-50"
               >
-                {savingPhoto ? 'Comprimiendo...' : 'Guardar foto'}
+                {savingPhoto ? 'Procesando...' : 'Guardar en ruta'}
               </button>
             </div>
           </form>
