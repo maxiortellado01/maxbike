@@ -7,6 +7,7 @@ import {
   BatteryCharging,
   Bike,
   Check,
+  Cloud,
   Droplets,
   EyeOff,
   Flame,
@@ -1495,6 +1496,41 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             }
             className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
           />
+        </div>
+      </section>
+
+      {/* Section 7: Cloud & Storage (Firebase vs Google Drive) */}
+      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-3">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Cloud className="w-4 h-4 text-sky-500" />
+              Nube y ahorro de espacio en Firebase
+            </h3>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              {riderPrefs.syncPhotosToFirebase
+                ? 'Las fotos comprimidas también se suben a Firebase (dentro del tope gratuito de 1 GB).'
+                : 'Recomendado: a Firebase solo se suben tus recorridos, rutas, bicis y ajustes (casi sin ocupar espacio). Las fotos y videos se guardan en tu teléfono y se respaldan en Google Drive (15 GB).'}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={Boolean(riderPrefs.syncPhotosToFirebase)}
+            onClick={() =>
+              onChangeRiderPrefs({
+                ...riderPrefs,
+                syncPhotosToFirebase: !riderPrefs.syncPhotosToFirebase,
+              })
+            }
+            className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors ${
+              riderPrefs.syncPhotosToFirebase
+                ? 'bg-sky-600 text-white'
+                : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+            }`}
+          >
+            {riderPrefs.syncPhotosToFirebase ? 'Subir fotos: Sí' : 'Solo recorridos'}
+          </button>
         </div>
       </section>
     </div>

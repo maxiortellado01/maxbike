@@ -5,7 +5,6 @@ import {
   doc,
   getDoc,
   getDocs,
-  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -124,6 +123,7 @@ function buildSanitizedSettingsPayload(settings: SyncedUserSettings) {
       sosPhone: safeRiderPrefs.sosPhone,
       sosMessage: safeRiderPrefs.sosMessage,
       trackColorMode: safeRiderPrefs.trackColorMode,
+      syncPhotosToFirebase: Boolean(safeRiderPrefs.syncPhotosToFirebase),
     },
     bikeGarage: {
       bikeName: safeGarage.bikeName,
@@ -237,10 +237,16 @@ export async function syncUserSettingsWithCloud(
   }
 }
 
-export async function syncRideToCloud(user: User, ride: Ride, photos: RidePhoto[]): Promise<Ride> {
+export async function syncRideToCloud(
+  user: User,
+  ride: Ride,
+  photos: RidePhoto[],
+  options?: { syncPhotos?: boolean }
+): Promise<Ride> {
   const uid = sanitizeId(user.uid);
   const rideId = sanitizeId(ride.id);
   const ridePath = `users/${uid}/rides/${rideId}`;
+  const shouldSyncPhotos = Boolean(options?.syncPhotos);
 
   await ensureUserProfile(user, 'auto');
 
@@ -299,29 +305,36 @@ export async function syncRideToCloud(user: User, ride: Ride, photos: RidePhoto[
       });
     }
 
-    for (const photo of photos.filter((p) => p.mediaType !== 'video').slice(0, 100)) {
-      const photoId = sanitizeId(photo.id);
-      const photoPath = `${ridePath}/photos/${photoId}`;
-      const photoRef = doc(db, 'users', uid, 'rides', rideId, 'photos', photoId);
-      const photoSnap = await getDoc(photoRef);
-      if (!photoSnap.exists()) {
-        const safeDataUrl = photo.dataUrl.slice(0, 319000);
-        if (safeDataUrl.length >= 10) {
-          try {
-            await setDoc(photoRef, {
-              id: photoId,
-              ownerId: uid,
-              rideId,
-              lat: photo.lat,
-              lng: photo.lng,
-              altitudeM: Math.round(photo.altitudeM),
-              caption: (photo.caption || '').slice(0, 240),
-              dataUrl: safeDataUrl,
-              capturedAt: photo.capturedAt,
-              createdAt: serverTimestamp(),
-            });
-          } catch (err) {
-            handleFirestoreError(err, OperationType.CREATE, photoPath);
+    if (shouldSyncPhotos) {
+      for (const photo of photos.filter((p) => p.mediaType !== 'video').slice(0, 100)) {
+        const photoId = sanitizeId(photo.id);
+        const photoPath = `${ridePath}/photos/${photoId}`;
+        const photoRef = doc(db, 'users', uid, 'rides', rideId, 'photos', photoId);
+        const photoSnap = await getDoc(photoRef);
+        if (!photoSnap.exists()) {
+          const safeDataUrl = photo.dataUrl.slice(0, 319000);
+          if (safeDataUrl.length >= 10) {
+            try {
+              await setDoc(photoRef, {
+                id: photoId,
+                ownerId: uid,
+                rideId,
+                lat: photo.lat,
+                lng: photo.lng,
+                altitudeM: Math.round(photo.altitudeM),
+                caption: (photo.caption || '').slice(0, 240),
+                dataUrl: safeDataUrl,
+                capturedAt: photo.capturedAt,
+                createdAt: serverTimestamp(),
+              });
+            } catch (err) {
+              const errMsg = err instanceof Error ? err.message : String(err ?? '');
+              if (/resource-exhausted|quota|limit/i.test(errMsg)) {
+                console.warn('Cuota de Firestore alcanzada al subir fotos; se conserva el recorrido sin subir más fotos a Firebase.');
+                break;
+              }
+              handleFirestoreError(err, OperationType.CREATE, photoPath);
+            }
           }
         }
       }
@@ -335,12 +348,16 @@ export async function syncRideToCloud(user: User, ride: Ride, photos: RidePhoto[
   }
 }
 
-export async function syncAllPendingRides(user: User, localRides: Ride[]): Promise<number> {
+export async function syncAllPendingRides(
+  user: User,
+  localRides: Ride[],
+  options?: { syncPhotos?: boolean }
+): Promise<number> {
   let syncedCount = 0;
   for (const ride of localRides) {
     if (!ride.synced) {
       const photos = await getPhotosForRideLocal(ride.id);
-      await syncRideToCloud(user, ride, photos);
+      await syncRideToCloud(user, ride, photos, options);
       syncedCount++;
     }
   }
@@ -353,8 +370,7 @@ export async function pullCloudRidesToLocal(user: User): Promise<Ride[]> {
   try {
     const q = query(
       collection(db, 'users', uid, 'rides'),
-      where('ownerId', '==', uid),
-      orderBy('startedAt', 'desc')
+      where('ownerId', '==', uid)
     );
     const snap = await getDocs(q);
     const pulled: Ride[] = [];
@@ -423,6 +439,7 @@ export async function pullCloudRidesToLocal(user: User): Promise<Ride[]> {
         }
       }
     }
+    pulled.sort((a, b) => b.startedAt - a.startedAt);
     return pulled;
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, ridesPath);

@@ -55,6 +55,7 @@ export const DEFAULT_RIDER_PREFS: RiderPreferences = {
   sosPhone: '',
   sosMessage: '¡Hola! Necesito ayuda con la bici. Te comparto mi ubicación GPS actual:',
   trackColorMode: 'solid',
+  syncPhotosToFirebase: false,
 };
 
 export const DEFAULT_MAINTENANCE_ITEMS: BikeMaintenanceItem[] = [
@@ -148,6 +149,7 @@ export function sanitizeRiderPrefs(raw: unknown): RiderPreferences {
       parsed.trackColorMode && VALID_COLOR_MODES.has(parsed.trackColorMode)
         ? parsed.trackColorMode
         : 'solid',
+    syncPhotosToFirebase: Boolean(parsed.syncPhotosToFirebase),
   };
 }
 

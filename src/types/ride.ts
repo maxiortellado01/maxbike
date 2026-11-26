@@ -152,6 +152,7 @@ export interface RiderPreferences {
   sosPhone: string;
   sosMessage: string;
   trackColorMode: TrackColorMode;
+  syncPhotosToFirebase?: boolean;
 }
 
 export type OdometerLayoutPresetId =

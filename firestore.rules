@@ -94,7 +94,7 @@ service cloud.firestore {
           'riderWeightKg', 'bikeWeightKg', 'voiceEnabled', 'voiceIntervalKm',
           'sosContactName', 'sosPhone', 'sosMessage', 'trackColorMode',
           'hydrationEnabled', 'hydrationIntervalMin', 'nutritionIntervalMin',
-          'weeklyGoalKm', 'monthlyGoalKm'
+          'weeklyGoalKm', 'monthlyGoalKm', 'syncPhotosToFirebase'
         ])
         && prefs.riderWeightKg is number
         && prefs.riderWeightKg >= 30
@@ -117,7 +117,8 @@ service cloud.firestore {
         && (!('hydrationIntervalMin' in prefs) || (prefs.hydrationIntervalMin is number && prefs.hydrationIntervalMin in [15, 20, 30, 45]))
         && (!('nutritionIntervalMin' in prefs) || (prefs.nutritionIntervalMin is number && prefs.nutritionIntervalMin in [0, 30, 45, 60]))
         && (!('weeklyGoalKm' in prefs) || (prefs.weeklyGoalKm is number && prefs.weeklyGoalKm >= 0 && prefs.weeklyGoalKm <= 2000))
-        && (!('monthlyGoalKm' in prefs) || (prefs.monthlyGoalKm is number && prefs.monthlyGoalKm >= 0 && prefs.monthlyGoalKm <= 10000));
+        && (!('monthlyGoalKm' in prefs) || (prefs.monthlyGoalKm is number && prefs.monthlyGoalKm >= 0 && prefs.monthlyGoalKm <= 10000))
+        && (!('syncPhotosToFirebase' in prefs) || prefs.syncPhotosToFirebase is bool);
     }
 
     function isValidMaintenanceItem(item) {

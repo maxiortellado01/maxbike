@@ -359,7 +359,8 @@ export default function App() {
         }
 
         const currentLocal = await getAllRidesLocal();
-        const uploaded = await syncAllPendingRides(targetUser, currentLocal);
+        const syncPhotos = Boolean(latestSettingsRef.current.riderPrefs.syncPhotosToFirebase);
+        const uploaded = await syncAllPendingRides(targetUser, currentLocal, { syncPhotos });
         await pullCloudRidesToLocal(targetUser);
         await refreshLocalRides();
 
@@ -807,12 +808,16 @@ export default function App() {
     if (user && isOnline && !offlineOnlyMode) {
       setIsSyncing(true);
       try {
-        await syncRideToCloud(user, ride, photos);
+        await syncRideToCloud(user, ride, photos, {
+          syncPhotos: Boolean(riderPrefs.syncPhotosToFirebase),
+        });
         await refreshLocalRides();
         showToast(
           savedInDrive
-            ? 'Recorrido y fotos guardados en la nube y en tu Google Drive.'
-            : 'Recorrido guardado y sincronizado en la nube.'
+            ? 'Recorrido guardado en Firebase y fotos/videos respaldados en Google Drive.'
+            : photos.length > 0 && !riderPrefs.syncPhotosToFirebase
+              ? 'Recorrido sincronizado en Firebase (fotos guardadas en tu teléfono).'
+              : 'Recorrido guardado y sincronizado en la nube.'
         );
       } catch {
         showToast(
@@ -874,7 +879,9 @@ export default function App() {
 
       if (user && isOnline && !offlineOnlyMode) {
         try {
-          await syncRideToCloud(user, updated, photos);
+          await syncRideToCloud(user, updated, photos, {
+            syncPhotos: Boolean(riderPrefs.syncPhotosToFirebase),
+          });
           syncedCloud++;
         } catch {
           // Will sync later when online
