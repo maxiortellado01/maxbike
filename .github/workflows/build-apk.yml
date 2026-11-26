@@ -8,9 +8,21 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Compute Android build version
+        id: meta
+        run: |
+          VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
+          VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Building MaxBike v${VERSION_NAME} (versionCode ${VERSION_CODE})"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -26,7 +38,7 @@ jobs:
       - name: Accept preinstalled Android SDK licenses
         run: |
           set +o pipefail
-          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/sdkmanager"
           yes | "${SDKMANAGER}" --licenses > /dev/null || true
 
       - name: Install dependencies and sync Capacitor
@@ -39,7 +51,45 @@ jobs:
           cd android
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon \
+            -PmaxbikeVersionCode="${{ steps.meta.outputs.version_code }}" \
+            -PmaxbikeVersionName="${{ steps.meta.outputs.version_name }}"
+
+      - name: Prepare Release APK and version.json manifest
+        env:
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          GITHUB_REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          mkdir -p release-out
+          cp android/app/build/outputs/apk/debug/app-debug.apk release-out/MaxBike-latest.apk
+          COMMIT_MSG=$(git log -1 --pretty=%s || echo "Mejoras y correcciones en MaxBike")
+          COMMIT_MSG="$COMMIT_MSG" node -e '
+            const fs = require("fs");
+            const payload = {
+              versionCode: Number(process.env.VERSION_CODE),
+              versionName: process.env.VERSION_NAME,
+              commitSha: (process.env.COMMIT_SHA || "").slice(0, 7),
+              notes: process.env.COMMIT_MSG || "Actualización de MaxBike",
+              publishedAt: new Date().toISOString(),
+              apkUrl: `https://github.com/${process.env.GITHUB_REPO}/releases/download/apk-latest/MaxBike-latest.apk`
+            };
+            fs.writeFileSync("release-out/version.json", JSON.stringify(payload, null, 2));
+          '
+          cat release-out/version.json
+
+      - name: Publish latest APK release for in-app auto-updates
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-latest
+          name: "MaxBike APK (Última versión)"
+          body: "Versión v${{ steps.meta.outputs.version_name }} (build ${{ steps.meta.outputs.version_code }}). Se actualiza automáticamente desde la app MaxBike."
+          files: |
+            release-out/MaxBike-latest.apk
+            release-out/version.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

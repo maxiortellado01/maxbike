@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { Moon, Sun, Sunrise, WifiOff, X } from 'lucide-react';
+import { AppUpdateBanner } from './components/AppUpdateBanner';
 import { Header } from './components/Header';
 import { HistoryView } from './components/HistoryView';
 import { MobileNav } from './components/MobileNav';
@@ -22,6 +23,13 @@ import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { useRideTracker } from './hooks/useRideTracker';
 import { useThemeMode } from './hooks/useThemeMode';
 import { GoogleSignInButton } from './components/GoogleSignInButton';
+import {
+  checkForAppUpdate,
+  getInstalledAppInfo,
+  isNativeAppUpdaterSupported,
+  type AppUpdateCheckResult,
+  type InstalledAppInfo,
+} from './services/appUpdater';
 import {
   deleteCustomMarkerFromCloud,
   deletePlannedRouteFromCloud,
@@ -155,6 +163,10 @@ export default function App() {
   const [videoError, setVideoError] = useState<string | null>(null);
   const [autoOpenRecapRideId, setAutoOpenRecapRideId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [installedAppInfo, setInstalledAppInfo] = useState<InstalledAppInfo | null>(null);
+  const [availableUpdate, setAvailableUpdate] = useState<AppUpdateCheckResult | null>(null);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
 
   const settingsPushTimerRef = useRef<number | null>(null);
   const latestSettingsRef = useRef<SyncedUserSettings>({
@@ -219,6 +231,65 @@ export default function App() {
     void refreshLocalPlannedRoutes();
     void refreshLocalCustomMarkers();
   }, [refreshLocalCustomMarkers, refreshLocalPlannedRoutes, refreshLocalRides]);
+
+  const handleCheckForUpdates = useCallback(
+    async (silent: boolean) => {
+      if (!isNativeAppUpdaterSupported()) {
+        if (!silent) {
+          showToast('Las actualizaciones automáticas de APK funcionan en la app instalada de Android.');
+        }
+        return;
+      }
+      if (offlineOnlyMode || !isOnline) {
+        if (!silent) {
+          showToast('Necesitás conexión a internet (y desactivar Modo Offline) para buscar actualizaciones.');
+        }
+        return;
+      }
+      setCheckingUpdate(true);
+      try {
+        const res = await checkForAppUpdate();
+        setInstalledAppInfo({
+          versionCode: res.currentVersionCode,
+          versionName: res.currentVersionName,
+          packageName: 'app.pedalsur.odometro',
+          canRequestPackageInstalls: res.canRequestPackageInstalls,
+        });
+        if (res.updateAvailable) {
+          setAvailableUpdate(res);
+          setShowUpdateModal(true);
+        } else if (!silent) {
+          showToast(
+            res.releaseReady
+              ? `Ya tenés la última versión de MaxBike (v${res.currentVersionName}).`
+              : 'Todavía no hay una versión publicada en GitHub Releases.'
+          );
+        }
+      } catch (err) {
+        if (!silent) {
+          showToast(err instanceof Error ? err.message : 'No se pudo comprobar si hay actualizaciones.');
+        }
+      } finally {
+        setCheckingUpdate(false);
+      }
+    },
+    [isOnline, offlineOnlyMode, showToast]
+  );
+
+  // Read installed Android version on boot and silently check GitHub Releases once
+  useEffect(() => {
+    if (!isNativeAppUpdaterSupported()) return;
+    void getInstalledAppInfo().then((info) => {
+      if (info) setInstalledAppInfo(info);
+    });
+    if (offlineOnlyMode || !isOnline) return;
+    const timer = window.setTimeout(() => {
+      void handleCheckForUpdates(true);
+    }, 2500);
+    return () => window.clearTimeout(timer);
+    // Run automatic check once on app startup when online
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Load local or Google Drive video blob when a video marker/card is opened
   useEffect(() => {
@@ -1133,6 +1204,13 @@ export default function App() {
             onToggleWakeLock={(enabled) => void tracker.toggleWakeLock(enabled)}
             batterySaverMode={batterySaverMode}
             onToggleBatterySaver={handleToggleBatterySaver}
+            installedAppInfo={installedAppInfo}
+            availableUpdate={availableUpdate}
+            checkingUpdate={checkingUpdate}
+            onCheckForUpdates={() => void handleCheckForUpdates(false)}
+            onOpenUpdateModal={() => {
+              if (availableUpdate) setShowUpdateModal(true);
+            }}
             onBackToOdometer={() => setActiveTab('odometer')}
           />
         )}
@@ -1151,6 +1229,15 @@ export default function App() {
         <div className="fixed top-16 right-4 z-50 max-w-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-900 dark:bg-white text-white dark:text-slate-900 px-4 py-2.5 text-xs font-semibold shadow-lg">
           {toastMsg}
         </div>
+      )}
+
+      {/* Native Android In-App Update Modal */}
+      {showUpdateModal && availableUpdate && (
+        <AppUpdateBanner
+          updateInfo={availableUpdate}
+          onDismiss={() => setShowUpdateModal(false)}
+          onNotify={showToast}
+        />
       )}
 
       {/* Geolocated Photo & Video Viewer Modal */}

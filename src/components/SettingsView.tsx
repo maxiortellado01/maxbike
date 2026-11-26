@@ -8,6 +8,7 @@ import {
   Bike,
   Check,
   Cloud,
+  Download,
   Droplets,
   EyeOff,
   Flame,
@@ -17,6 +18,7 @@ import {
   Palette,
   PauseCircle,
   Plus,
+  RefreshCw,
   RotateCcw,
   ShieldAlert,
   Sun,
@@ -26,6 +28,11 @@ import {
   Volume2,
   Wrench,
 } from 'lucide-react';
+import {
+  isNativeAppUpdaterSupported,
+  type AppUpdateCheckResult,
+  type InstalledAppInfo,
+} from '../services/appUpdater';
 import {
   DEFAULT_ODOMETER_LAYOUT,
   ODOMETER_LAYOUT_PRESETS,
@@ -77,6 +84,11 @@ interface SettingsViewProps {
   onToggleWakeLock: (enabled: boolean) => void;
   batterySaverMode: boolean;
   onToggleBatterySaver: (enabled: boolean) => void;
+  installedAppInfo?: InstalledAppInfo | null;
+  availableUpdate?: AppUpdateCheckResult | null;
+  checkingUpdate?: boolean;
+  onCheckForUpdates?: () => void;
+  onOpenUpdateModal?: () => void;
   onBackToOdometer: () => void;
 }
 
@@ -201,6 +213,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onToggleWakeLock,
   batterySaverMode,
   onToggleBatterySaver,
+  installedAppInfo = null,
+  availableUpdate = null,
+  checkingUpdate = false,
+  onCheckForUpdates,
+  onOpenUpdateModal,
   onBackToOdometer,
 }) => {
   const [newMaintName, setNewMaintName] = useState('');
@@ -1531,6 +1548,52 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           >
             {riderPrefs.syncPhotosToFirebase ? 'Subir fotos: Sí' : 'Solo recorridos'}
           </button>
+        </div>
+      </section>
+
+      {/* Section 8: In-App Android APK Auto-Updates */}
+      <section className="rounded-2xl border border-sky-500/35 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0 flex-1">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Download className="w-4 h-4 text-sky-500" />
+              Actualizaciones automáticas de MaxBike
+            </h3>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              {isNativeAppUpdaterSupported()
+                ? `Versión instalada: v${installedAppInfo?.versionName || '1.0'} (build ${installedAppInfo?.versionCode ?? 1}). Cada vez que subas una mejora a GitHub, MaxBike te avisa acá mismo para actualizar en 1 toque sin perder tus datos ni el mapa.`
+                : 'Cuando usás el APK en tu celular Android, MaxBike comprueba automáticamente nuevas versiones en GitHub y te deja actualizar desde adentro de la app.'}
+            </p>
+            {availableUpdate?.updateAvailable && (
+              <p className="mt-1.5 text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                ¡Disponible v{availableUpdate.latestVersionName}!{availableUpdate.notes ? ` · ${availableUpdate.notes}` : ''}
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {availableUpdate?.updateAvailable && onOpenUpdateModal && (
+              <button
+                type="button"
+                onClick={onOpenUpdateModal}
+                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm"
+              >
+                <Download className="w-4 h-4 shrink-0" />
+                Actualizar a v{availableUpdate.latestVersionName}
+              </button>
+            )}
+            {onCheckForUpdates && (
+              <button
+                type="button"
+                disabled={checkingUpdate}
+                onClick={onCheckForUpdates}
+                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-4 h-4 text-sky-500 shrink-0 ${checkingUpdate ? 'animate-spin' : ''}`} />
+                {checkingUpdate ? 'Buscando...' : 'Buscar actualizaciones'}
+              </button>
+            )}
+          </div>
         </div>
       </section>
     </div>

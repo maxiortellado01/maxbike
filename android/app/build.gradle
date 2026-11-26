@@ -1,5 +1,12 @@
 apply plugin: 'com.android.application'
 
+def computedVersionCode = project.hasProperty('maxbikeVersionCode')
+        ? project.property('maxbikeVersionCode').toString().toInteger()
+        : 1
+def computedVersionName = project.hasProperty('maxbikeVersionName')
+        ? project.property('maxbikeVersionName').toString()
+        : "1.0"
+
 android {
     namespace = "app.pedalsur.odometro"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -7,8 +14,8 @@ android {
         applicationId "app.pedalsur.odometro"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode computedVersionCode
+        versionName computedVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
