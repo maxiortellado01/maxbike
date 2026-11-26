@@ -9,7 +9,18 @@ import {
   type PoiFilterCategory,
 } from '../services/vectorMapService';
 import { getPhotoByIdLocal, type PhotoPinMeta } from '../services/offlineDb';
-import type { MapLayerStyle, Ride, RidePhoto, TrackPoint } from '../types/ride';
+import { buildColoredTrackGeoJson } from '../services/geoMath';
+import { CUSTOM_MARKER_META } from '../services/riderPrefs';
+import type {
+  CustomMapMarker,
+  GuidePoint,
+  GuideRoute,
+  MapLayerStyle,
+  Ride,
+  RidePhoto,
+  TrackColorMode,
+  TrackPoint,
+} from '../types/ride';
 
 export interface VectorMapFeatureHit {
   id: string;
@@ -27,7 +38,18 @@ interface VectorOfflineMapProps {
   gpsLng: number | null;
   gpsAccuracyM: number | null;
   trackPoints: TrackPoint[];
+  trackColorMode?: TrackColorMode;
+  guideRoute?: GuideRoute | null;
+  plannerActive?: boolean;
+  markerPlacementActive?: boolean;
+  plannerWaypoints?: GuidePoint[];
+  plannerRoutePoints?: GuidePoint[];
+  onMapClick?: (coords: { lat: number; lng: number }) => void;
+  onMovePlannerWaypoint?: (index: number, coords: { lat: number; lng: number }) => void;
+  customMarkers?: CustomMapMarker[];
+  onSelectCustomMarker?: (marker: CustomMapMarker) => void;
   savedRides?: Ride[];
+  heatmapMode?: boolean;
   savedPhotoPins?: PhotoPinMeta[];
   photos: RidePhoto[];
   highlightPoint?: TrackPoint | null;
@@ -45,6 +67,8 @@ interface VectorOfflineMapProps {
 
 const OVERLAY_SAVED_SRC = 'maxbike-saved-rides-src';
 const OVERLAY_SAVED_PHOTOS_SRC = 'maxbike-saved-photos-src';
+const OVERLAY_GUIDE_SRC = 'maxbike-guide-route-src';
+const OVERLAY_PLANNER_SRC = 'maxbike-planner-route-src';
 const OVERLAY_ROUTE_SRC = 'maxbike-route-src';
 const OVERLAY_GPS_SRC = 'maxbike-gps-src';
 const OVERLAY_HOVER_SRC = 'maxbike-hover-src';
@@ -199,6 +223,94 @@ function createTeardropPhotoMarkerEl(
   return root;
 }
 
+function createPlannerWaypointEl(index: number, total: number): HTMLDivElement {
+  const isFirst = index === 0;
+  const isLast = total > 1 && index === total - 1;
+  const bg = isFirst ? '#16A34A' : isLast ? '#DC2626' : '#0284C7';
+  const label = isFirst ? 'A' : isLast ? 'B' : String(index + 1);
+
+  const el = document.createElement('div');
+  el.style.width = '28px';
+  el.style.height = '28px';
+  el.style.borderRadius = '9999px';
+  el.style.background = bg;
+  el.style.border = '2.5px solid #FFFFFF';
+  el.style.color = '#FFFFFF';
+  el.style.fontSize = '12px';
+  el.style.fontWeight = '800';
+  el.style.display = 'flex';
+  el.style.alignItems = 'center';
+  el.style.justifyContent = 'center';
+  el.style.boxShadow = '0 3px 8px rgba(0,0,0,0.4)';
+  el.style.cursor = 'grab';
+  el.style.userSelect = 'none';
+  el.textContent = label;
+  el.title = isFirst
+    ? 'Punto de salida (arrastrá para mover)'
+    : isLast
+      ? 'Destino (arrastrá para mover)'
+      : `Punto ${index + 1} (arrastrá para mover)`;
+  return el;
+}
+
+function createPersonalMarkerEl(
+  marker: CustomMapMarker,
+  onClick?: () => void
+): HTMLButtonElement {
+  const meta = CUSTOM_MARKER_META[marker.category] || CUSTOM_MARKER_META.rest;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.setAttribute('aria-label', `${meta.label}: ${marker.name}`);
+  btn.title = marker.note ? `${marker.name} — ${marker.note}` : `${marker.name} (${meta.label})`;
+  btn.style.width = '30px';
+  btn.style.height = '36px';
+  btn.style.padding = '0';
+  btn.style.border = 'none';
+  btn.style.background = 'transparent';
+  btn.style.cursor = 'pointer';
+  btn.style.position = 'relative';
+
+  const tip = document.createElement('div');
+  tip.style.width = '10px';
+  tip.style.height = '10px';
+  tip.style.background = meta.color;
+  tip.style.position = 'absolute';
+  tip.style.bottom = '4px';
+  tip.style.left = '10px';
+  tip.style.transform = 'rotate(45deg)';
+  tip.style.borderRight = '2px solid #FFFFFF';
+  tip.style.borderBottom = '2px solid #FFFFFF';
+  tip.style.boxShadow = '0 2px 4px rgba(0,0,0,0.35)';
+  btn.appendChild(tip);
+
+  const badge = document.createElement('div');
+  badge.style.width = '26px';
+  badge.style.height = '26px';
+  badge.style.borderRadius = '9999px';
+  badge.style.background = meta.color;
+  badge.style.border = '2px solid #FFFFFF';
+  badge.style.color = '#FFFFFF';
+  badge.style.fontSize = '11px';
+  badge.style.fontWeight = '900';
+  badge.style.display = 'flex';
+  badge.style.alignItems = 'center';
+  badge.style.justifyContent = 'center';
+  badge.style.position = 'absolute';
+  badge.style.top = '1px';
+  badge.style.left = '2px';
+  badge.style.boxShadow = '0 3px 8px rgba(0,0,0,0.38)';
+  badge.textContent = meta.badgeChar;
+  btn.appendChild(badge);
+
+  if (onClick) {
+    btn.onclick = (ev) => {
+      ev.stopPropagation();
+      onClick();
+    };
+  }
+  return btn;
+}
+
 export const VectorOfflineMap: React.FC<VectorOfflineMapProps> = ({
   layerStyle,
   offlineOnly,
@@ -207,7 +319,18 @@ export const VectorOfflineMap: React.FC<VectorOfflineMapProps> = ({
   gpsLng,
   gpsAccuracyM,
   trackPoints,
+  trackColorMode = 'solid',
+  guideRoute = null,
+  plannerActive = false,
+  markerPlacementActive = false,
+  plannerWaypoints = [],
+  plannerRoutePoints = [],
+  onMapClick,
+  onMovePlannerWaypoint,
+  customMarkers = [],
+  onSelectCustomMarker,
   savedRides = [],
+  heatmapMode = false,
   savedPhotoPins = [],
   photos,
   highlightPoint,
@@ -225,6 +348,8 @@ export const VectorOfflineMap: React.FC<VectorOfflineMapProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const photoMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const plannerMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const customMapMarkersRef = useRef<maplibregl.Marker[]>([]);
   const savedPhotoMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
   const thumbCacheRef = useRef<Map<string, string>>(new Map());
   const hasCenteredInitiallyRef = useRef(false);
@@ -234,7 +359,16 @@ export const VectorOfflineMap: React.FC<VectorOfflineMapProps> = ({
   const [archiveVersion, setArchiveVersion] = useState(0);
 
   const trackPointsRef = useRef(trackPoints);
+  const trackColorModeRef = useRef<TrackColorMode>(trackColorMode);
+  const guideRouteRef = useRef<GuideRoute | null>(guideRoute);
+  const plannerActiveRef = useRef<boolean>(plannerActive);
+  const markerPlacementActiveRef = useRef<boolean>(markerPlacementActive);
+  const plannerRoutePointsRef = useRef<GuidePoint[]>(plannerRoutePoints);
+  const onMapClickRef = useRef(onMapClick);
+  const onMovePlannerWaypointRef = useRef(onMovePlannerWaypoint);
+  const onSelectCustomMarkerRef = useRef(onSelectCustomMarker);
   const savedRidesRef = useRef(savedRides);
+  const heatmapModeRef = useRef(heatmapMode);
   const savedPhotoPinsRef = useRef(savedPhotoPins);
   const photosRef = useRef(photos);
   const gpsRef = useRef({ lat: gpsLat, lng: gpsLng, acc: gpsAccuracyM });
@@ -245,7 +379,16 @@ export const VectorOfflineMap: React.FC<VectorOfflineMapProps> = ({
   const onVisibleFeaturesRef = useRef(onVisibleFeaturesChange);
 
   trackPointsRef.current = trackPoints;
+  trackColorModeRef.current = trackColorMode;
+  guideRouteRef.current = guideRoute;
+  plannerActiveRef.current = plannerActive;
+  markerPlacementActiveRef.current = markerPlacementActive;
+  plannerRoutePointsRef.current = plannerRoutePoints;
+  onMapClickRef.current = onMapClick;
+  onMovePlannerWaypointRef.current = onMovePlannerWaypoint;
+  onSelectCustomMarkerRef.current = onSelectCustomMarker;
   savedRidesRef.current = savedRides;
+  heatmapModeRef.current = heatmapMode;
   savedPhotoPinsRef.current = savedPhotoPins;
   photosRef.current = photos;
   gpsRef.current = { lat: gpsLat, lng: gpsLng, acc: gpsAccuracyM };
@@ -273,17 +416,56 @@ export const VectorOfflineMap: React.FC<VectorOfflineMapProps> = ({
         })),
     };
 
+    const isHeatmap = heatmapModeRef.current;
     const savedSrc = map.getSource(OVERLAY_SAVED_SRC) as maplibregl.GeoJSONSource | undefined;
     if (savedSrc) {
       savedSrc.setData(savedGeoJson);
+      if (map.getLayer('maxbike-saved-rides-glow')) {
+        map.setPaintProperty('maxbike-saved-rides-glow', 'line-opacity', isHeatmap ? 0.24 : 0);
+      }
+      if (map.getLayer('maxbike-saved-rides-line')) {
+        map.setPaintProperty('maxbike-saved-rides-line', 'line-color', isHeatmap ? '#F97316' : '#0284C7');
+        map.setPaintProperty('maxbike-saved-rides-line', 'line-width', isHeatmap ? 3.8 : 3.2);
+        map.setPaintProperty('maxbike-saved-rides-line', 'line-opacity', isHeatmap ? 0.52 : 0.8);
+      }
+      if (map.getLayer('maxbike-saved-rides-core')) {
+        map.setPaintProperty('maxbike-saved-rides-core', 'line-opacity', isHeatmap ? 0.65 : 0);
+      }
     } else {
       map.addSource(OVERLAY_SAVED_SRC, { type: 'geojson', data: savedGeoJson });
+      map.addLayer({
+        id: 'maxbike-saved-rides-glow',
+        type: 'line',
+        source: OVERLAY_SAVED_SRC,
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: {
+          'line-color': '#F59E0B',
+          'line-width': 13,
+          'line-blur': 6,
+          'line-opacity': isHeatmap ? 0.24 : 0,
+        },
+      });
       map.addLayer({
         id: 'maxbike-saved-rides-line',
         type: 'line',
         source: OVERLAY_SAVED_SRC,
         layout: { 'line-join': 'round', 'line-cap': 'round' },
-        paint: { 'line-color': '#0284C7', 'line-width': 3.2, 'line-opacity': 0.8 },
+        paint: {
+          'line-color': isHeatmap ? '#F97316' : '#0284C7',
+          'line-width': isHeatmap ? 3.8 : 3.2,
+          'line-opacity': isHeatmap ? 0.52 : 0.8,
+        },
+      });
+      map.addLayer({
+        id: 'maxbike-saved-rides-core',
+        type: 'line',
+        source: OVERLAY_SAVED_SRC,
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: {
+          'line-color': '#FDE047',
+          'line-width': 1.5,
+          'line-opacity': isHeatmap ? 0.65 : 0,
+        },
       });
     }
 
@@ -318,10 +500,88 @@ export const VectorOfflineMap: React.FC<VectorOfflineMapProps> = ({
       });
     }
 
-    // 1. Route polyline source + casing/line layers
-    const pts = trackPointsRef.current;
-    const routeGeoJson: GeoJSON.FeatureCollection =
-      pts.length >= 2
+    // 0c. GPX Guide route overlay (dashed violet-cyan line underneath active track)
+    const guide = guideRouteRef.current;
+    const guideGeoJson: GeoJSON.FeatureCollection =
+      guide && guide.points.length >= 2
+        ? {
+            type: 'FeatureCollection',
+            features: [
+              {
+                type: 'Feature',
+                properties: { kind: 'line' },
+                geometry: {
+                  type: 'LineString',
+                  coordinates: guide.points.map((p) => [p.lng, p.lat]),
+                },
+              },
+              {
+                type: 'Feature',
+                properties: { kind: 'start' },
+                geometry: {
+                  type: 'Point',
+                  coordinates: [guide.points[0].lng, guide.points[0].lat],
+                },
+              },
+              {
+                type: 'Feature',
+                properties: { kind: 'end' },
+                geometry: {
+                  type: 'Point',
+                  coordinates: [
+                    guide.points[guide.points.length - 1].lng,
+                    guide.points[guide.points.length - 1].lat,
+                  ],
+                },
+              },
+            ],
+          }
+        : emptyFeatureCollection();
+
+    const guideSrc = map.getSource(OVERLAY_GUIDE_SRC) as maplibregl.GeoJSONSource | undefined;
+    if (guideSrc) {
+      guideSrc.setData(guideGeoJson);
+    } else {
+      map.addSource(OVERLAY_GUIDE_SRC, { type: 'geojson', data: guideGeoJson });
+      map.addLayer({
+        id: 'maxbike-guide-casing',
+        type: 'line',
+        source: OVERLAY_GUIDE_SRC,
+        filter: ['==', ['geometry-type'], 'LineString'],
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: { 'line-color': '#FFFFFF', 'line-width': 7, 'line-opacity': 0.72 },
+      });
+      map.addLayer({
+        id: 'maxbike-guide-line',
+        type: 'line',
+        source: OVERLAY_GUIDE_SRC,
+        filter: ['==', ['geometry-type'], 'LineString'],
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: {
+          'line-color': '#7C3AED',
+          'line-width': 4,
+          'line-dasharray': [2.4, 1.8],
+          'line-opacity': 0.94,
+        },
+      });
+      map.addLayer({
+        id: 'maxbike-guide-endpoints',
+        type: 'circle',
+        source: OVERLAY_GUIDE_SRC,
+        filter: ['==', ['geometry-type'], 'Point'],
+        paint: {
+          'circle-radius': 6.5,
+          'circle-color': ['match', ['get', 'kind'], 'start', '#22C55E', '#7C3AED'],
+          'circle-stroke-color': '#FFFFFF',
+          'circle-stroke-width': 2.2,
+        },
+      });
+    }
+
+    // 0d. Interactive Route Planner preview polyline (bright emerald)
+    const planPts = plannerRoutePointsRef.current;
+    const plannerGeoJson: GeoJSON.FeatureCollection =
+      planPts.length >= 2
         ? {
             type: 'FeatureCollection',
             features: [
@@ -330,12 +590,41 @@ export const VectorOfflineMap: React.FC<VectorOfflineMapProps> = ({
                 properties: {},
                 geometry: {
                   type: 'LineString',
-                  coordinates: pts.map((p) => [p.lng, p.lat]),
+                  coordinates: planPts.map((p) => [p.lng, p.lat]),
                 },
               },
             ],
           }
         : emptyFeatureCollection();
+
+    const plannerSrc = map.getSource(OVERLAY_PLANNER_SRC) as maplibregl.GeoJSONSource | undefined;
+    if (plannerSrc) {
+      plannerSrc.setData(plannerGeoJson);
+    } else {
+      map.addSource(OVERLAY_PLANNER_SRC, { type: 'geojson', data: plannerGeoJson });
+      map.addLayer({
+        id: 'maxbike-planner-casing',
+        type: 'line',
+        source: OVERLAY_PLANNER_SRC,
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: { 'line-color': '#FFFFFF', 'line-width': 8, 'line-opacity': 0.9 },
+      });
+      map.addLayer({
+        id: 'maxbike-planner-line',
+        type: 'line',
+        source: OVERLAY_PLANNER_SRC,
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: { 'line-color': '#10B981', 'line-width': 4.8, 'line-opacity': 0.98 },
+      });
+    }
+
+    // 1. Route polyline source + casing/line layers (supports solid, speed, and grade colors)
+    const pts = trackPointsRef.current;
+    const routeGeoJson = buildColoredTrackGeoJson(
+      pts,
+      trackColorModeRef.current,
+      '#EA580C'
+    ) as unknown as GeoJSON.FeatureCollection;
 
     const routeSrc = map.getSource(OVERLAY_ROUTE_SRC) as maplibregl.GeoJSONSource | undefined;
     if (routeSrc) {
@@ -347,14 +636,18 @@ export const VectorOfflineMap: React.FC<VectorOfflineMapProps> = ({
         type: 'line',
         source: OVERLAY_ROUTE_SRC,
         layout: { 'line-join': 'round', 'line-cap': 'round' },
-        paint: { 'line-color': '#FFFFFF', 'line-width': 6.5, 'line-opacity': 0.85 },
+        paint: { 'line-color': '#FFFFFF', 'line-width': 6.8, 'line-opacity': 0.88 },
       });
       map.addLayer({
         id: 'maxbike-route-line',
         type: 'line',
         source: OVERLAY_ROUTE_SRC,
         layout: { 'line-join': 'round', 'line-cap': 'round' },
-        paint: { 'line-color': '#EA580C', 'line-width': 4, 'line-opacity': 0.96 },
+        paint: {
+          'line-color': ['coalesce', ['get', 'color'], '#EA580C'],
+          'line-width': 4.4,
+          'line-opacity': 0.98,
+        },
       });
     }
 
@@ -605,17 +898,29 @@ export const VectorOfflineMap: React.FC<VectorOfflineMapProps> = ({
     map.on('moveend', handleMoveOrIdle);
     map.on('zoomend', handleMoveOrIdle);
     map.on('idle', () => queryVisiblePois(map));
+    map.on('click', (e) => {
+      if ((plannerActiveRef.current || markerPlacementActiveRef.current) && onMapClickRef.current) {
+        onMapClickRef.current({
+          lat: Number(e.lngLat.lat.toFixed(6)),
+          lng: Number(e.lngLat.lng.toFixed(6)),
+        });
+      }
+    });
     map.on('click', 'maxbike-saved-photos-dot', (e) => {
+      if (plannerActiveRef.current || markerPlacementActiveRef.current) return;
       const id = e.features?.[0]?.properties?.id;
       if (typeof id === 'string') {
         onSelectSavedPhotoIdRef.current?.(id);
       }
     });
     map.on('mouseenter', 'maxbike-saved-photos-dot', () => {
-      map.getCanvas().style.cursor = 'pointer';
+      if (!plannerActiveRef.current && !markerPlacementActiveRef.current) {
+        map.getCanvas().style.cursor = 'pointer';
+      }
     });
     map.on('mouseleave', 'maxbike-saved-photos-dot', () => {
-      map.getCanvas().style.cursor = '';
+      map.getCanvas().style.cursor =
+        plannerActiveRef.current || markerPlacementActiveRef.current ? 'crosshair' : '';
     });
     emitView();
 
@@ -624,6 +929,10 @@ export const VectorOfflineMap: React.FC<VectorOfflineMapProps> = ({
     return () => {
       photoMarkersRef.current.forEach((m) => m.remove());
       photoMarkersRef.current = [];
+      plannerMarkersRef.current.forEach((m) => m.remove());
+      plannerMarkersRef.current = [];
+      customMapMarkersRef.current.forEach((m) => m.remove());
+      customMapMarkersRef.current = [];
       savedPhotoMarkersRef.current.forEach((m) => m.remove());
       savedPhotoMarkersRef.current.clear();
       map.off('style.load', handleStyleLoad);
@@ -678,7 +987,100 @@ export const VectorOfflineMap: React.FC<VectorOfflineMapProps> = ({
       hasCenteredInitiallyRef.current = true;
       map.jumpTo({ center: [gpsLng, gpsLat], zoom: 13.5 });
     }
-  }, [gpsAccuracyM, gpsLat, gpsLng, highlightPoint, savedPhotoPins, savedRides, syncOverlays, syncSavedPhotoTeardrops, trackPoints]);
+  }, [
+    gpsAccuracyM,
+    gpsLat,
+    gpsLng,
+    guideRoute,
+    heatmapMode,
+    highlightPoint,
+    plannerRoutePoints,
+    savedPhotoPins,
+    savedRides,
+    syncOverlays,
+    syncSavedPhotoTeardrops,
+    trackColorMode,
+    trackPoints,
+  ]);
+
+  // Fit map bounds to all historical rides when toggling personal Heatmap on
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !heatmapMode || savedRides.length === 0) return;
+    const bounds = new maplibregl.LngLatBounds();
+    let count = 0;
+    for (const r of savedRides) {
+      for (let i = 0; i < r.trackPoints.length; i += Math.max(1, Math.floor(r.trackPoints.length / 40))) {
+        bounds.extend([r.trackPoints[i].lng, r.trackPoints[i].lat]);
+        count++;
+      }
+    }
+    if (count >= 2) {
+      map.fitBounds(bounds, { padding: 48, maxZoom: 14, duration: 550 });
+    }
+  }, [heatmapMode]);
+
+  // Update cursor & draggable numbered waypoint markers while planning a route or placing a personal marker
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    map.getCanvas().style.cursor = plannerActive || markerPlacementActive ? 'crosshair' : '';
+  }, [markerPlacementActive, plannerActive]);
+
+  // Personal saved map markers (water, bike shop, hazard, viewpoint, rest)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    customMapMarkersRef.current.forEach((m) => m.remove());
+    customMapMarkersRef.current = [];
+
+    if (!customMarkers || customMarkers.length === 0) return;
+
+    customMarkers.forEach((cm) => {
+      const el = createPersonalMarkerEl(cm, () => onSelectCustomMarkerRef.current?.(cm));
+      const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+        .setLngLat([cm.lng, cm.lat])
+        .addTo(map);
+      customMapMarkersRef.current.push(marker);
+    });
+  }, [customMarkers]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    plannerMarkersRef.current.forEach((m) => m.remove());
+    plannerMarkersRef.current = [];
+
+    if (!plannerActive || plannerWaypoints.length === 0) return;
+
+    plannerWaypoints.forEach((wp, idx) => {
+      const el = createPlannerWaypointEl(idx, plannerWaypoints.length);
+      const marker = new maplibregl.Marker({ element: el, draggable: true })
+        .setLngLat([wp.lng, wp.lat])
+        .addTo(map);
+      marker.on('dragend', () => {
+        const pos = marker.getLngLat();
+        onMovePlannerWaypointRef.current?.(idx, {
+          lat: Number(pos.lat.toFixed(6)),
+          lng: Number(pos.lng.toFixed(6)),
+        });
+      });
+      plannerMarkersRef.current.push(marker);
+    });
+  }, [plannerActive, plannerWaypoints]);
+
+  // Fit bounds when a new GPX guide route is loaded
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !guideRoute || guideRoute.points.length < 2) return;
+    const bounds = new maplibregl.LngLatBounds();
+    for (const p of guideRoute.points) {
+      bounds.extend([p.lng, p.lat]);
+    }
+    map.fitBounds(bounds, { padding: 42, maxZoom: 15, duration: 500 });
+  }, [guideRoute?.id]);
 
   // Fit bounds when requested (e.g. saved ride detail)
   useEffect(() => {
@@ -740,6 +1142,62 @@ export const VectorOfflineMap: React.FC<VectorOfflineMapProps> = ({
   return (
     <div className={`${className} relative rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-900`}>
       <div ref={containerRef} className="w-full h-full" />
+
+      {trackColorMode !== 'solid' && trackPoints.length >= 2 && (
+        <div className="pointer-events-none absolute right-2.5 bottom-7 rounded-xl border border-slate-300/60 dark:border-slate-700/80 bg-white/90 dark:bg-slate-900/90 backdrop-blur-sm px-2.5 py-1.5 text-[10px] font-mono text-slate-700 dark:text-slate-200 shadow-sm">
+          {trackColorMode === 'speed' ? (
+            <div className="flex items-center gap-1.5">
+              <span className="font-sans font-bold">Vel:</span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-[#38BDF8]" />
+                &lt;12
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-[#22C55E]" />
+                20
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-[#EAB308]" />
+                28
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-[#EF4444]" />
+                36+
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5">
+              <span className="font-sans font-bold">Pend:</span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-[#0EA5E9]" />
+                Bajada
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-[#22C55E]" />
+                Llano
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-[#F59E0B]" />
+                +3%
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-[#EF4444]" />
+                +9%
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {heatmapMode && savedRides.length > 0 && (
+        <div className="pointer-events-none absolute left-3 top-3 rounded-xl border border-orange-500/40 bg-slate-950/85 text-amber-100 backdrop-blur-sm px-3 py-1.5 text-[11px] font-semibold shadow-md flex items-center gap-2">
+          <span className="inline-block w-2.5 h-2.5 rounded-full bg-gradient-to-tr from-orange-500 to-yellow-300" />
+          <span>
+            Mapa de calor · {savedRides.length} {savedRides.length === 1 ? 'recorrido' : 'recorridos'} ·{' '}
+            {(savedRides.reduce((s, r) => s + r.distanceMeters, 0) / 1000).toFixed(1)} km
+          </span>
+        </div>
+      )}
 
       {mapMode === 'no-map-offline' && (
         <div className="pointer-events-none absolute inset-x-3 bottom-10 flex justify-center">

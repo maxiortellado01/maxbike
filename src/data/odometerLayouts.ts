@@ -83,6 +83,13 @@ export const ODOMETER_METRICS: OdometerMetricMeta[] = [
     unit: '%',
     sampleValue: '+3.2%',
   },
+  {
+    id: 'calories',
+    label: 'Calorías',
+    casioLabel: 'KCAL',
+    unit: 'kcal',
+    sampleValue: '485',
+  },
 ];
 
 export const ODOMETER_METRICS_MAP: Record<OdometerMetricId, OdometerMetricMeta> =

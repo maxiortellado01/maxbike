@@ -222,3 +222,252 @@ export function triggerFileDownload(filename: string, content: string, mimeType:
   document.body.removeChild(link);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+/**
+ * Estimates active cycling calories (kcal) using speed-based MET + climbing potential energy.
+ * Accounts for rider weight, bicycle weight, moving duration, distance, and positive elevation gain.
+ */
+export function estimateCyclingCalories(
+  distanceMeters: number,
+  movingSeconds: number,
+  elevationGainM: number,
+  riderWeightKg = 75,
+  bikeWeightKg = 11
+): number {
+  if (distanceMeters <= 10 && movingSeconds <= 5) return 0;
+  const safeRiderKg = Math.max(30, Math.min(200, riderWeightKg || 75));
+  const safeBikeKg = Math.max(5, Math.min(40, bikeWeightKg || 11));
+  const totalMassKg = safeRiderKg + safeBikeKg;
+
+  const hours = Math.max(movingSeconds, 1) / 3600;
+  const distKm = Math.max(0, distanceMeters) / 1000;
+  const avgKmh = distKm / Math.max(hours, 1 / 3600);
+
+  // Compendium of Physical Activities MET approximation for road/gravel cycling
+  let met = 4.0;
+  if (avgKmh >= 32) met = 15.8;
+  else if (avgKmh >= 26) met = 12.0;
+  else if (avgKmh >= 22) met = 10.0;
+  else if (avgKmh >= 19) met = 8.0;
+  else if (avgKmh >= 16) met = 6.8;
+  else if (avgKmh >= 12) met = 5.2;
+
+  // Base metabolic work scaled lightly by bike mass ratio
+  const massFactor = (safeRiderKg + safeBikeKg * 0.35) / safeRiderKg;
+  const flatKcal = met * safeRiderKg * hours * massFactor;
+
+  // Climbing mechanical work: m * g * h divided by ~24% human cycling efficiency -> kcal
+  const climbKcal = (totalMassKg * 9.81 * Math.max(0, elevationGainM)) / (4184 * 0.24);
+
+  return Math.max(0, Math.round(flatKcal + climbKcal));
+}
+
+export function getSpeedColorHex(speedKmh: number): string {
+  if (speedKmh < 12) return '#38BDF8'; // Sky blue (slow / climbing)
+  if (speedKmh < 20) return '#22C55E'; // Emerald (cruising)
+  if (speedKmh < 28) return '#EAB308'; // Amber-yellow (fast)
+  if (speedKmh < 36) return '#F97316'; // Orange (tempo)
+  return '#EF4444'; // Crimson (sprint / descent)
+}
+
+export function getGradeColorHex(gradePct: number): string {
+  if (gradePct <= -4) return '#0EA5E9'; // Steep descent
+  if (gradePct <= -1.2) return '#38BDF8'; // Mild descent
+  if (gradePct < 2.0) return '#22C55E'; // Flat
+  if (gradePct < 5.5) return '#F59E0B'; // Moderate climb
+  if (gradePct < 9.0) return '#F97316'; // Hard climb
+  return '#EF4444'; // Steep climb
+}
+
+export interface ColoredTrackFeatureCollection {
+  type: 'FeatureCollection';
+  features: Array<{
+    type: 'Feature';
+    properties: {
+      color: string;
+      speedKmh: number;
+      gradePct: number;
+    };
+    geometry: {
+      type: 'LineString';
+      coordinates: [number, number][];
+    };
+  }>;
+}
+
+export function buildColoredTrackGeoJson(
+  points: TrackPoint[],
+  mode: 'solid' | 'speed' | 'grade',
+  solidColor = '#EA580C'
+): ColoredTrackFeatureCollection {
+  if (points.length < 2) {
+    return { type: 'FeatureCollection', features: [] };
+  }
+
+  if (mode === 'solid') {
+    return {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: { color: solidColor, speedKmh: 0, gradePct: 0 },
+          geometry: {
+            type: 'LineString',
+            coordinates: points.map((p) => [p.lng, p.lat]),
+          },
+        },
+      ],
+    };
+  }
+
+  // Group consecutive segments sharing the exact same color bucket so MapLibre stays super fast
+  const features: ColoredTrackFeatureCollection['features'] = [];
+  let currentColor = '';
+  let currentCoords: [number, number][] = [];
+  let currentSpd = 0;
+  let currentGrade = 0;
+
+  for (let i = 1; i < points.length; i++) {
+    const prev = points[i - 1];
+    const curr = points[i];
+    const segDist = haversineMeters(prev.lat, prev.lng, curr.lat, curr.lng);
+    const dtSec = Math.max(0.5, (curr.ts - prev.ts) / 1000);
+    const segSpeed = curr.spd > 0 ? curr.spd : Math.min(75, (segDist / dtSec) * 3.6);
+    const segGrade = segDist >= 8 ? Math.max(-25, Math.min(25, ((curr.ele - prev.ele) / segDist) * 100)) : 0;
+
+    const color = mode === 'speed' ? getSpeedColorHex(segSpeed) : getGradeColorHex(segGrade);
+
+    if (color === currentColor && currentCoords.length > 0) {
+      currentCoords.push([curr.lng, curr.lat]);
+    } else {
+      if (currentCoords.length >= 2) {
+        features.push({
+          type: 'Feature',
+          properties: { color: currentColor, speedKmh: currentSpd, gradePct: currentGrade },
+          geometry: { type: 'LineString', coordinates: currentCoords },
+        });
+      }
+      currentColor = color;
+      currentSpd = segSpeed;
+      currentGrade = segGrade;
+      currentCoords = [
+        [prev.lng, prev.lat],
+        [curr.lng, curr.lat],
+      ];
+    }
+  }
+
+  if (currentCoords.length >= 2) {
+    features.push({
+      type: 'Feature',
+      properties: { color: currentColor, speedKmh: currentSpd, gradePct: currentGrade },
+      geometry: { type: 'LineString', coordinates: currentCoords },
+    });
+  }
+
+  return { type: 'FeatureCollection', features };
+}
+
+export function computeBearingDeg(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const phi1 = toRad(lat1);
+  const phi2 = toRad(lat2);
+  const dLambda = toRad(lng2 - lng1);
+  const y = Math.sin(dLambda) * Math.cos(phi2);
+  const x =
+    Math.cos(phi1) * Math.sin(phi2) -
+    Math.sin(phi1) * Math.cos(phi2) * Math.cos(dLambda);
+  const brng = (Math.atan2(y, x) * 180) / Math.PI;
+  return ((brng % 360) + 360) % 360;
+}
+
+export function cardinalDirectionEs(deg: number): string {
+  const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'];
+  const norm = ((deg % 360) + 360) % 360;
+  return dirs[Math.round(norm / 45) % 8];
+}
+
+export interface RelativeWindInfo {
+  status: 'calm' | 'headwind' | 'tailwind' | 'crosswind' | 'stationary';
+  label: string;
+  windKmh: number;
+  effectiveComponentKmh: number;
+  arrowRotationDeg: number; // 0 = arrow pointing UP (pushing rider forward / North when stationary)
+  fromCardinal: string;
+}
+
+/**
+ * Computes wind relative to rider heading (meteorological windFromDeg = direction wind blows FROM).
+ * If headingDeg is null (rider stationary), returns ambient wind arrow relative to North.
+ */
+export function computeRelativeWind(
+  headingDeg: number | null,
+  windFromDeg: number,
+  windKmh: number
+): RelativeWindInfo {
+  const speed = Math.max(0, Math.round(windKmh));
+  const fromCardinal = cardinalDirectionEs(windFromDeg);
+  const windBlowingToDeg = ((windFromDeg + 180) % 360 + 360) % 360;
+
+  if (speed < 4) {
+    return {
+      status: 'calm',
+      label: 'Viento calmo',
+      windKmh: speed,
+      effectiveComponentKmh: 0,
+      arrowRotationDeg: windBlowingToDeg,
+      fromCardinal,
+    };
+  }
+
+  if (headingDeg === null || !Number.isFinite(headingDeg)) {
+    return {
+      status: 'stationary',
+      label: `Viento ${fromCardinal}`,
+      windKmh: speed,
+      effectiveComponentKmh: speed,
+      arrowRotationDeg: windBlowingToDeg,
+      fromCardinal,
+    };
+  }
+
+  const relFromDeg = ((windFromDeg - headingDeg) % 360 + 360) % 360;
+  const relRad = toRad(relFromDeg);
+  // Positive = headwind into face, Negative = tailwind pushing from behind
+  const headComponent = Math.round(speed * Math.cos(relRad));
+  const crossComponent = Math.round(Math.abs(speed * Math.sin(relRad)));
+  // Arrow shows direction the wind flows relative to rider nose pointing UP (0°)
+  const arrowRotationDeg = ((windBlowingToDeg - headingDeg) % 360 + 360) % 360;
+
+  const threshold = Math.max(4, speed * 0.35);
+  if (headComponent >= threshold) {
+    return {
+      status: 'headwind',
+      label: 'En contra',
+      windKmh: speed,
+      effectiveComponentKmh: headComponent,
+      arrowRotationDeg,
+      fromCardinal,
+    };
+  }
+  if (headComponent <= -threshold) {
+    return {
+      status: 'tailwind',
+      label: 'A favor',
+      windKmh: speed,
+      effectiveComponentKmh: Math.abs(headComponent),
+      arrowRotationDeg,
+      fromCardinal,
+    };
+  }
+
+  return {
+    status: 'crosswind',
+    label: 'Cruzado',
+    windKmh: speed,
+    effectiveComponentKmh: crossComponent || speed,
+    arrowRotationDeg,
+    fromCardinal,
+  };
+}
+
+

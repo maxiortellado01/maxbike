@@ -59,6 +59,260 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    // Validation Blueprint: UserSettings sub-structures
+    function isValidOdometerLayout(layout) {
+      return layout is map
+        && layout.keys().hasAll(['presetId', 'heroMetrics', 'secondaryMetrics', 'baseTotalKm'])
+        && layout.keys().hasOnly(['presetId', 'heroMetrics', 'secondaryMetrics', 'baseTotalKm'])
+        && layout.presetId is string
+        && layout.presetId in ['standard', 'speed_focus', 'touring', 'training', 'minimal', 'custom']
+        && layout.heroMetrics is list
+        && layout.heroMetrics.size() >= 1
+        && layout.heroMetrics.size() <= 2
+        && layout.heroMetrics.hasOnly([
+          'speed', 'distance', 'total_km', 'avg_speed', 'max_speed',
+          'moving_time', 'elapsed_time', 'altitude', 'elevation', 'grade', 'calories'
+        ])
+        && layout.secondaryMetrics is list
+        && layout.secondaryMetrics.size() <= 11
+        && layout.secondaryMetrics.hasOnly([
+          'speed', 'distance', 'total_km', 'avg_speed', 'max_speed',
+          'moving_time', 'elapsed_time', 'altitude', 'elevation', 'grade', 'calories'
+        ])
+        && layout.baseTotalKm is number
+        && layout.baseTotalKm >= 0
+        && layout.baseTotalKm <= 999999;
+    }
+
+    function isValidRiderPrefs(prefs) {
+      return prefs is map
+        && prefs.keys().hasAll([
+          'riderWeightKg', 'bikeWeightKg', 'voiceEnabled', 'voiceIntervalKm',
+          'sosContactName', 'sosPhone', 'sosMessage', 'trackColorMode'
+        ])
+        && prefs.keys().hasOnly([
+          'riderWeightKg', 'bikeWeightKg', 'voiceEnabled', 'voiceIntervalKm',
+          'sosContactName', 'sosPhone', 'sosMessage', 'trackColorMode',
+          'hydrationEnabled', 'hydrationIntervalMin', 'nutritionIntervalMin',
+          'weeklyGoalKm', 'monthlyGoalKm'
+        ])
+        && prefs.riderWeightKg is number
+        && prefs.riderWeightKg >= 30
+        && prefs.riderWeightKg <= 200
+        && prefs.bikeWeightKg is number
+        && prefs.bikeWeightKg >= 5
+        && prefs.bikeWeightKg <= 40
+        && prefs.voiceEnabled is bool
+        && prefs.voiceIntervalKm is number
+        && prefs.voiceIntervalKm in [1, 2, 5, 10]
+        && prefs.sosContactName is string
+        && prefs.sosContactName.size() <= 60
+        && prefs.sosPhone is string
+        && prefs.sosPhone.size() <= 32
+        && prefs.sosMessage is string
+        && prefs.sosMessage.size() <= 240
+        && prefs.trackColorMode is string
+        && prefs.trackColorMode in ['solid', 'speed', 'grade']
+        && (!('hydrationEnabled' in prefs) || prefs.hydrationEnabled is bool)
+        && (!('hydrationIntervalMin' in prefs) || (prefs.hydrationIntervalMin is number && prefs.hydrationIntervalMin in [15, 20, 30, 45]))
+        && (!('nutritionIntervalMin' in prefs) || (prefs.nutritionIntervalMin is number && prefs.nutritionIntervalMin in [0, 30, 45, 60]))
+        && (!('weeklyGoalKm' in prefs) || (prefs.weeklyGoalKm is number && prefs.weeklyGoalKm >= 0 && prefs.weeklyGoalKm <= 2000))
+        && (!('monthlyGoalKm' in prefs) || (prefs.monthlyGoalKm is number && prefs.monthlyGoalKm >= 0 && prefs.monthlyGoalKm <= 10000));
+    }
+
+    function isValidMaintenanceItem(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'name', 'intervalKm', 'lastServiceKm', 'lastServiceAt'])
+        && item.keys().hasOnly(['id', 'name', 'intervalKm', 'lastServiceKm', 'lastServiceAt'])
+        && item.id is string
+        && isValidId(item.id)
+        && item.id.size() <= 64
+        && item.name is string
+        && item.name.size() >= 1
+        && item.name.size() <= 70
+        && item.intervalKm is number
+        && item.intervalKm >= 20
+        && item.intervalKm <= 50000
+        && item.lastServiceKm is number
+        && item.lastServiceKm >= 0
+        && item.lastServiceKm <= 999999
+        && item.lastServiceAt is number
+        && item.lastServiceAt >= 0;
+    }
+
+    function isValidBikeProfile(bike) {
+      return bike is map
+        && bike.keys().hasAll(['id', 'name', 'type', 'weightKg', 'baseKm', 'components'])
+        && bike.keys().hasOnly(['id', 'name', 'type', 'weightKg', 'baseKm', 'components'])
+        && bike.id is string
+        && isValidId(bike.id)
+        && bike.id.size() <= 64
+        && bike.name is string
+        && bike.name.size() >= 1
+        && bike.name.size() <= 50
+        && bike.type is string
+        && bike.type in ['ruta', 'mtb', 'gravel', 'urbana']
+        && bike.weightKg is number
+        && bike.weightKg >= 5
+        && bike.weightKg <= 40
+        && bike.baseKm is number
+        && bike.baseKm >= 0
+        && bike.baseKm <= 999999
+        && bike.components is list
+        && bike.components.size() <= 30
+        && (bike.components.size() == 0 || isValidMaintenanceItem(bike.components[0]));
+    }
+
+    function isValidBikeGarage(garage) {
+      return garage is map
+        && garage.keys().hasAll(['bikeName', 'components'])
+        && garage.keys().hasOnly(['bikeName', 'components', 'activeBikeId', 'bikes'])
+        && garage.bikeName is string
+        && garage.bikeName.size() >= 1
+        && garage.bikeName.size() <= 50
+        && garage.components is list
+        && garage.components.size() <= 30
+        && (garage.components.size() == 0 || isValidMaintenanceItem(garage.components[0]))
+        && (!('activeBikeId' in garage) || (garage.activeBikeId is string && isValidId(garage.activeBikeId) && garage.activeBikeId.size() <= 64))
+        && (!('bikes' in garage) || (
+          garage.bikes is list
+          && garage.bikes.size() >= 1
+          && garage.bikes.size() <= 10
+          && isValidBikeProfile(garage.bikes[0])
+        ));
+    }
+
+    // Validation Blueprint: UserSettings
+    function isValidUserSettings(data, userId, settingsId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'clientUpdatedAtMs', 'odometerTheme', 'batterySaverMode',
+          'odometerLayout', 'riderPrefs', 'bikeGarage', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'clientUpdatedAtMs', 'odometerTheme', 'batterySaverMode',
+          'odometerLayout', 'riderPrefs', 'bikeGarage', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string
+        && isValidId(data.id)
+        && data.id == settingsId
+        && data.id == 'preferences'
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.clientUpdatedAtMs is number
+        && data.clientUpdatedAtMs >= 0
+        && data.odometerTheme is string
+        && data.odometerTheme in ['classic', 'casio', 'neon', 'rally', 'titanium']
+        && data.batterySaverMode is bool
+        && isValidOdometerLayout(data.odometerLayout)
+        && isValidRiderPrefs(data.riderPrefs)
+        && isValidBikeGarage(data.bikeGarage)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: PlannedRoute
+    function isValidPlannedRoute(data, userId, routeId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'mode', 'waypoints', 'points', 'turns',
+          'totalDistanceMeters', 'estimatedMinutes', 'createdAtMs', 'updatedAtMs',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'mode', 'waypoints', 'points', 'turns',
+          'totalDistanceMeters', 'estimatedMinutes', 'elevationGainM',
+          'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string
+        && isValidId(data.id)
+        && data.id == routeId
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 120
+        && data.mode is string
+        && data.mode in ['bike', 'direct']
+        && data.waypoints is list
+        && data.waypoints.size() >= 2
+        && data.waypoints.size() <= 50
+        && data.waypoints[0] is map
+        && data.waypoints[0].lat is number
+        && data.waypoints[0].lat >= -90 && data.waypoints[0].lat <= 90
+        && data.waypoints[0].lng is number
+        && data.waypoints[0].lng >= -180 && data.waypoints[0].lng <= 180
+        && data.points is list
+        && data.points.size() >= 2
+        && data.points.size() <= 600
+        && data.points[0] is map
+        && data.points[0].lat is number
+        && data.points[0].lat >= -90 && data.points[0].lat <= 90
+        && data.points[0].lng is number
+        && data.points[0].lng >= -180 && data.points[0].lng <= 180
+        && data.turns is list
+        && data.turns.size() <= 80
+        && (data.turns.size() == 0 || (
+          data.turns[0] is map
+          && data.turns[0].lat is number
+          && data.turns[0].lng is number
+          && data.turns[0].pointIndex is number
+          && data.turns[0].direction is string
+          && data.turns[0].direction.size() <= 32
+          && data.turns[0].instruction is string
+          && data.turns[0].instruction.size() <= 160
+        ))
+        && data.totalDistanceMeters is number
+        && data.totalDistanceMeters >= 0
+        && data.estimatedMinutes is number
+        && data.estimatedMinutes >= 0
+        && (!('elevationGainM' in data) || (data.elevationGainM is number && data.elevationGainM >= 0 && data.elevationGainM <= 50000))
+        && data.createdAtMs is number
+        && data.createdAtMs >= 0
+        && data.updatedAtMs is number
+        && data.updatedAtMs >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: CustomMapMarker
+    function isValidCustomMapMarker(data, userId, markerId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'category', 'note', 'lat', 'lng',
+          'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'category', 'note', 'lat', 'lng',
+          'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string
+        && isValidId(data.id)
+        && data.id == markerId
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 80
+        && data.category is string
+        && data.category in ['water', 'shop', 'danger', 'viewpoint', 'rest']
+        && data.note is string
+        && data.note.size() <= 240
+        && data.lat is number
+        && data.lat >= -90 && data.lat <= 90
+        && data.lng is number
+        && data.lng >= -180 && data.lng <= 180
+        && data.createdAtMs is number
+        && data.createdAtMs >= 0
+        && data.updatedAtMs is number
+        && data.updatedAtMs >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // Validation Blueprint: Ride
     function isValidRide(data, userId, rideId) {
       return data.keys().hasAll([
@@ -71,7 +325,8 @@ service cloud.firestore {
           'id', 'ownerId', 'title', 'region', 'startedAt', 'endedAt',
           'distanceMeters', 'elapsedSeconds', 'movingSeconds', 'avgSpeedKmh', 'maxSpeedKmh',
           'elevationGainM', 'elevationLossM', 'minAltitudeM', 'maxAltitudeM',
-          'photoCount', 'weatherSummary', 'trackPoints', 'createdAt', 'updatedAt'
+          'photoCount', 'weatherSummary', 'terrainTag', 'notes', 'bikeId', 'bikeName',
+          'trackPoints', 'createdAt', 'updatedAt'
         ])
         && data.id is string
         && isValidId(data.id)
@@ -109,6 +364,10 @@ service cloud.firestore {
         && data.photoCount <= 100
         && data.weatherSummary is string
         && data.weatherSummary.size() <= 200
+        && (!('terrainTag' in data) || (data.terrainTag is string && data.terrainTag in ['ruta', 'rural', 'mtb', 'urbano']))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
+        && (!('bikeId' in data) || (data.bikeId is string && isValidId(data.bikeId) && data.bikeId.size() <= 64))
+        && (!('bikeName' in data) || (data.bikeName is string && data.bikeName.size() <= 50))
         && data.trackPoints is list
         && data.trackPoints.size() <= 600
         && (data.trackPoints.size() == 0 || (
@@ -175,6 +434,90 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'themePreference', 'updatedAt']);
       allow delete: if isValidId(userId) && isVerifiedOwner(userId);
 
+      // Private User Settings Subcollection (odometer theme/layout, SOS contact PII, multi-bike garage)
+      match /settings/{settingsId} {
+        allow get: if isValidId(userId) && isValidId(settingsId) && settingsId == 'preferences' && isOwner(userId);
+        allow list: if false;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(settingsId)
+          && settingsId == 'preferences'
+          && isValidUserSettings(incoming(), userId, settingsId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(settingsId)
+          && settingsId == 'preferences'
+          && isValidUserSettings(incoming(), userId, settingsId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'clientUpdatedAtMs', 'odometerTheme', 'batterySaverMode',
+            'odometerLayout', 'riderPrefs', 'bikeGarage', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(settingsId) && settingsId == 'preferences' && isVerifiedOwner(userId);
+      }
+
+      // Planned Routes Subcollection (map-drawn routes saved for future GPS guidance)
+      match /plannedRoutes/{routeId} {
+        allow get: if isValidId(userId) && isValidId(routeId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(routeId)
+          && isValidPlannedRoute(incoming(), userId, routeId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(routeId)
+          && isValidPlannedRoute(incoming(), userId, routeId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAtMs == existing().createdAtMs
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'mode', 'waypoints', 'points', 'turns',
+            'totalDistanceMeters', 'estimatedMinutes', 'elevationGainM', 'updatedAtMs', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(routeId) && isVerifiedOwner(userId);
+      }
+
+      // Personal Map Markers Subcollection (water, bike shops, hazards, viewpoints, rest stops)
+      match /customMarkers/{markerId} {
+        allow get: if isValidId(userId) && isValidId(markerId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(markerId)
+          && isValidCustomMapMarker(incoming(), userId, markerId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(markerId)
+          && isValidCustomMapMarker(incoming(), userId, markerId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAtMs == existing().createdAtMs
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'category', 'note', 'lat', 'lng', 'updatedAtMs', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(markerId) && isVerifiedOwner(userId);
+      }
+
       // Rides Subcollection
       match /rides/{rideId} {
         allow get: if isValidId(userId) && isValidId(rideId) && isOwner(userId);
@@ -196,7 +539,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && exists(/databases/$(database)/documents/users/$(userId))
           && (
-            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'region', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'region', 'terrainTag', 'notes', 'bikeId', 'bikeName', 'updatedAt'])
             || incoming().diff(existing()).affectedKeys().hasOnly(['photoCount', 'updatedAt'])
           );
         allow delete: if isValidId(userId) && isValidId(rideId) && isVerifiedOwner(userId);

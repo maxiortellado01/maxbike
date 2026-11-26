@@ -41,3 +41,18 @@ El proyecto ya incluye **Capacitor 8**, la carpeta nativa `android/` configurada
 ## Permisos recomendados en el teléfono
 - Al iniciar el primer recorrido en el APK, aceptá **Ubicación todo el tiempo ("Permitir siempre")** y **Notificaciones** (para mostrar el servicio en primer plano mientras el celular está bloqueado).
 - En teléfonos Xiaomi, Samsung o Motorola, desactivá la restricción de ahorro de batería para **MaxBike** en Ajustes -> Aplicaciones -> Batería -> Sin restricciones.
+
+## Inicio de sesión nativo con Google en el APK (paso único en Firebase Console)
+El APK usa inicio de sesión nativo de Android (`@capgo/capacitor-social-login` + Firebase Auth) y se firma siempre con la misma clave fija (`android/app/maxbike-debug.keystore`) para que cada build de GitHub Actions mantenga exactamente la misma huella SHA-1.
+
+Para que Google Play Services autorice el inicio de sesión en el APK (se hace **una sola vez**):
+1. Abrí Firebase Console -> Configuración del proyecto:
+   `https://console.firebase.google.com/project/maxbike-779ab/settings/general`
+2. En **Tus apps**, tocá **Agregar app -> Android** (si ya existe `app.pedalsur.odometro`, solo abrila y agregá las huellas).
+3. Completá:
+   - **Nombre del paquete Android**: `app.pedalsur.odometro`
+   - **SHA-1**: `3E:4C:59:4E:35:29:B5:F8:49:70:C4:A8:77:E8:F5:EE:41:EF:1E:5C`
+   - **SHA-256** (opcional recomendado): `99:1C:43:8D:63:0D:11:58:C8:1D:15:1E:5A:28:89:93:C3:C2:E7:7B:5B:FD:E8:F3:62:AC:3D:1D:05:D1:0D:7C`
+4. Guardá los cambios (no hace falta descargar `google-services.json`).
+5. Si ya tenías una versión vieja del APK instalada con firma aleatoria, desinstalala antes de instalar el nuevo APK compilado por GitHub Actions.
+

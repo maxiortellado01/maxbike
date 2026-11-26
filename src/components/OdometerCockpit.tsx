@@ -1,33 +1,72 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowUp,
+  Bike,
   Camera,
   Check,
+  CornerUpLeft,
+  CornerUpRight,
+  Droplets,
+  Film,
+  Flag,
+  Home,
   Lightbulb,
+  Loader2,
   Lock,
   Mountain,
+  Navigation,
   Palette,
   Pause,
   Play,
+  RotateCcw,
+  Route,
+  ShieldAlert,
   Square,
+  Sunset,
   Trash2,
   Unlock,
+  Upload,
+  Utensils,
+  Volume2,
+  Wind,
+  Wrench,
+  X,
 } from 'lucide-react';
 import { ARGENTINA_REGIONS, detectProvinceFromCoords } from '../data/argentinaRegions';
 import { ODOMETER_METRICS_MAP } from '../data/odometerLayouts';
 import { getOdometerThemeName } from '../data/odometerThemes';
 import type { LiveGpsState, TrackerStatus } from '../hooks/useRideTracker';
-import { formatDistanceKm, formatDuration } from '../services/geoMath';
+import {
+  computeBearingDeg,
+  computeRelativeWind,
+  estimateCyclingCalories,
+  formatDistanceKm,
+  formatDuration,
+  haversineMeters,
+} from '../services/geoMath';
+import { getActiveBike, getNormalizedBikes, RIDE_TERRAIN_OPTIONS } from '../services/riderPrefs';
+import { formatMinutesSpan, getSolarDaylightStatus } from '../services/solarCalc';
 import type {
+  BikeGarageConfig,
+  CustomMapMarker,
+  GuideNavigationStatus,
+  GuideRoute,
   MapLayerStyle,
   OdometerLayoutConfig,
   OdometerMetricId,
   OdometerThemeId,
   RidePhoto,
+  RideReminderBanner,
+  RiderPreferences,
+  RideTerrainTag,
+  TrackColorMode,
   TrackPoint,
+  TurnDirection,
   WeatherSnapshot,
 } from '../types/ride';
 import { AltitudeChart } from './AltitudeChart';
+import { SosModal } from './SosModal';
 import { VectorOfflineMap } from './VectorOfflineMap';
 
 interface OdometerCockpitProps {
@@ -45,6 +84,20 @@ interface OdometerCockpitProps {
   minAltitudeM: number | null;
   maxAltitudeM: number | null;
   currentGradePct: number;
+  guideRoute: GuideRoute | null;
+  guideStatus: GuideNavigationStatus | null;
+  activeReminder: RideReminderBanner | null;
+  onDismissReminder: () => void;
+  onImportGpxFile: (file: File) => Promise<void>;
+  onClearGuideRoute: () => void;
+  onOpenRoutePlanner?: () => void;
+  onReturnToStart?: () => Promise<void>;
+  riderPrefs: RiderPreferences;
+  bikeGarage: BikeGarageConfig;
+  onSelectActiveBike: (bikeId: string) => void;
+  customMarkers?: CustomMapMarker[];
+  onChangeTrackColorMode: (mode: TrackColorMode) => void;
+  overdueMaintenanceCount: number;
   autoPauseEnabled: boolean;
   onToggleAutoPause: (v: boolean) => void;
   wakeLockActive: boolean;
@@ -54,7 +107,17 @@ interface OdometerCockpitProps {
   onResume: () => void;
   onDiscard: () => void;
   onAddPhoto: (file: File, caption: string) => Promise<RidePhoto>;
-  onSaveRide: (title: string, region: string) => Promise<void>;
+  onSaveRide: (
+    title: string,
+    region: string,
+    openRecapVideo?: boolean,
+    extraMeta?: {
+      terrainTag?: RideTerrainTag;
+      notes?: string;
+      bikeId?: string;
+      bikeName?: string;
+    }
+  ) => Promise<void>;
   weather: WeatherSnapshot | null;
   onOpenWeatherTab: () => void;
   isDark: boolean;
@@ -80,6 +143,20 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
   elevationGainM,
   elevationLossM,
   currentGradePct,
+  guideRoute,
+  guideStatus,
+  activeReminder,
+  onDismissReminder,
+  onImportGpxFile,
+  onClearGuideRoute,
+  onOpenRoutePlanner,
+  onReturnToStart,
+  riderPrefs,
+  bikeGarage,
+  onSelectActiveBike,
+  customMarkers = [],
+  onChangeTrackColorMode,
+  overdueMaintenanceCount,
   autoPauseEnabled,
   onToggleAutoPause,
   wakeLockActive,
@@ -102,17 +179,72 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
   onSelectPhoto,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const gpxInputRef = useRef<HTMLInputElement | null>(null);
   const [pendingPhotoFile, setPendingPhotoFile] = useState<File | null>(null);
   const [photoCaption, setPhotoCaption] = useState('');
   const [savingPhoto, setSavingPhoto] = useState(false);
 
   const [showSaveModal, setShowSaveModal] = useState(false);
+  const [showSosModal, setShowSosModal] = useState(false);
   const [rideTitle, setRideTitle] = useState('');
   const [rideRegion, setRideRegion] = useState('Argentina');
+  const [rideTerrainTag, setRideTerrainTag] = useState<RideTerrainTag>('ruta');
+  const [rideNotes, setRideNotes] = useState('');
+  const [rideBikeId, setRideBikeId] = useState<string>('');
   const [savingRide, setSavingRide] = useState(false);
 
   const [hoverPoint, setHoverPoint] = useState<TrackPoint | null>(null);
   const [casioBacklightOverride, setCasioBacklightOverride] = useState<boolean | null>(null);
+  const [returningToStart, setReturningToStart] = useState(false);
+  const [solarTick, setSolarTick] = useState(0);
+
+  const bikes = useMemo(() => getNormalizedBikes(bikeGarage), [bikeGarage]);
+  const activeBike = useMemo(() => getActiveBike(bikeGarage), [bikeGarage]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setSolarTick((t) => t + 1), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const solarStatus = useMemo(() => {
+    const lat = gps.lat ?? -34.6037;
+    const lng = gps.lng ?? -58.3816;
+    return getSolarDaylightStatus(lat, lng, new Date());
+  }, [gps.lat, gps.lng, solarTick]);
+
+  // Live relative headwind / tailwind / crosswind from GPS heading (or recent track bearing) + current weather wind
+  const relativeWind = useMemo(() => {
+    if (!weather) return null;
+    let headingDeg: number | null = null;
+    if (
+      typeof gps.heading === 'number' &&
+      Number.isFinite(gps.heading) &&
+      gps.heading >= 0 &&
+      gps.speedKmh >= 2.5
+    ) {
+      headingDeg = gps.heading;
+    } else if (trackPoints.length >= 2) {
+      const last = trackPoints[trackPoints.length - 1];
+      for (let i = trackPoints.length - 2; i >= Math.max(0, trackPoints.length - 12); i--) {
+        const prev = trackPoints[i];
+        if (haversineMeters(prev.lat, prev.lng, last.lat, last.lng) >= 8) {
+          headingDeg = computeBearingDeg(prev.lat, prev.lng, last.lat, last.lng);
+          break;
+        }
+      }
+    }
+    return computeRelativeWind(headingDeg, weather.windDirectionDeg, weather.windKmh);
+  }, [gps.heading, gps.speedKmh, trackPoints, weather]);
+
+  const handleTriggerReturnToStart = async () => {
+    if (!onReturnToStart || returningToStart) return;
+    setReturningToStart(true);
+    try {
+      await onReturnToStart();
+    } finally {
+      setReturningToStart(false);
+    }
+  };
 
   const handleOpenSaveModal = () => {
     const first = trackPoints[0];
@@ -126,6 +258,17 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
     const moment = hour < 12 ? 'Rodada matutina' : hour < 19 ? 'Rodada de tarde' : 'Rodada nocturna';
     setRideRegion(detected);
     setRideTitle(`${moment} en ${detected}`);
+    const defaultTerrain: RideTerrainTag =
+      activeBike.type === 'mtb'
+        ? 'mtb'
+        : activeBike.type === 'gravel'
+          ? 'rural'
+          : activeBike.type === 'urbana'
+            ? 'urbano'
+            : 'ruta';
+    setRideTerrainTag(defaultTerrain);
+    setRideNotes('');
+    setRideBikeId(activeBike.id);
     setShowSaveModal(true);
   };
 
@@ -142,11 +285,17 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
     }
   };
 
-  const handleConfirmSaveRide = async (e: React.FormEvent) => {
+  const handleConfirmSaveRide = async (e: React.FormEvent, openRecapVideo = false) => {
     e.preventDefault();
     setSavingRide(true);
     try {
-      await onSaveRide(rideTitle, rideRegion);
+      const chosenBike = bikes.find((b) => b.id === rideBikeId) || activeBike;
+      await onSaveRide(rideTitle, rideRegion, openRecapVideo, {
+        terrainTag: rideTerrainTag,
+        notes: rideNotes.trim(),
+        bikeId: chosenBike.id,
+        bikeName: chosenBike.name,
+      });
       setShowSaveModal(false);
     } finally {
       setSavingRide(false);
@@ -298,6 +447,14 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
   const lifetimeKmFormatted =
     lifetimeKm >= 100 ? lifetimeKm.toFixed(1) : lifetimeKm.toFixed(2);
 
+  const liveCalories = estimateCyclingCalories(
+    distanceMeters,
+    movingSeconds,
+    elevationGainM,
+    riderPrefs.riderWeightKg,
+    activeBike.weightKg || riderPrefs.bikeWeightKg
+  );
+
   const getMetricDisplay = (id: OdometerMetricId): { label: string; value: string; unit: string } => {
     const meta = ODOMETER_METRICS_MAP[id];
     const label = isCasio ? meta.casioLabel : meta.label;
@@ -326,6 +483,8 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
           value: `${currentGradePct > 0 ? `+${currentGradePct}` : currentGradePct}%`,
           unit: '',
         };
+      case 'calories':
+        return { label, value: `${liveCalories}`, unit: 'kcal' };
     }
   };
 
@@ -365,6 +524,73 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
         </button>
       )}
 
+      {/* Hydration / Nutrition Timed Reminder Banner */}
+      {activeReminder && (
+        <div
+          className={`w-full rounded-2xl border px-4 py-3 flex items-center justify-between gap-3 shadow-sm ${
+            activeReminder.kind === 'hydration'
+              ? 'border-sky-400/60 bg-sky-50 dark:bg-sky-950/45 text-sky-950 dark:text-sky-100'
+              : 'border-amber-400/60 bg-amber-50 dark:bg-amber-950/45 text-amber-950 dark:text-amber-100'
+          }`}
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            {activeReminder.kind === 'hydration' ? (
+              <Droplets className="w-5 h-5 shrink-0 text-sky-600 dark:text-sky-400" />
+            ) : (
+              <Utensils className="w-5 h-5 shrink-0 text-amber-600 dark:text-amber-400" />
+            )}
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-bold truncate">{activeReminder.title}</p>
+              <p className="text-xs opacity-85 truncate">{activeReminder.detail}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onDismissReminder}
+            className="min-h-[34px] px-3 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-black/10 dark:border-white/10 text-xs font-bold shrink-0"
+          >
+            Listo
+          </button>
+        </div>
+      )}
+
+      {/* Sunset / Remaining Daylight Warning Banner (< 60 min before sunset) */}
+      {solarStatus && (solarStatus.warningLevel === 'soon' || solarStatus.warningLevel === 'urgent') && (
+        <div
+          className={`w-full rounded-2xl border px-4 py-2.5 flex items-center justify-between gap-3 ${
+            solarStatus.warningLevel === 'urgent'
+              ? 'border-orange-500/70 bg-orange-50 dark:bg-orange-950/40 text-orange-950 dark:text-orange-100'
+              : 'border-amber-400/55 bg-amber-50/90 dark:bg-amber-950/30 text-amber-950 dark:text-amber-100'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Sunset className="w-4 h-4 shrink-0 text-orange-600 dark:text-orange-400" />
+            <p className="text-xs font-bold truncate">
+              Quedan {formatMinutesSpan(solarStatus.minutesUntilSunset)} de luz solar · Atardecer a las{' '}
+              {solarStatus.sunsetLabel} (prepará tus luces)
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Overdue Bike Maintenance Banner */}
+      {overdueMaintenanceCount > 0 && onOpenSettings && (
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className="w-full text-left rounded-2xl border border-amber-400/50 bg-amber-50 dark:bg-amber-950/30 px-4 py-2.5 flex items-center justify-between gap-3 text-amber-950 dark:text-amber-100 hover:bg-amber-100/70 dark:hover:bg-amber-950/50 transition-colors"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Wrench className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <p className="text-xs font-semibold truncate">
+              Mantenimiento pendiente: tenés {overdueMaintenanceCount}{' '}
+              {overdueMaintenanceCount === 1 ? 'control vencido' : 'controles vencidos'} en Mi Bici
+            </p>
+          </div>
+          <span className="text-xs font-bold underline shrink-0">Revisar</span>
+        </button>
+      )}
+
       {/* GPS Permission or Error Banner */}
       {gps.error && (
         <div className="rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 px-4 py-3 text-xs text-amber-900 dark:text-amber-200">
@@ -398,6 +624,28 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
                       ? 'En pausa'
                       : 'Listo'}
                 </span>
+                {solarStatus && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span
+                      title={
+                        solarStatus.isDaylight
+                          ? `Atardecer ${solarStatus.sunsetLabel} (${solarStatus.remainingLabel})`
+                          : `Noche · Próximo amanecer ${solarStatus.sunriseLabel}`
+                      }
+                      className={`inline-flex items-center gap-1 ${
+                        solarStatus.warningLevel === 'urgent'
+                          ? 'text-orange-500 font-bold'
+                          : solarStatus.warningLevel === 'soon'
+                            ? 'text-amber-500 font-semibold'
+                            : ''
+                      }`}
+                    >
+                      <Sunset className="w-3.5 h-3.5 shrink-0" />
+                      {solarStatus.isDaylight ? `${solarStatus.sunsetLabel} (${solarStatus.remainingLabel})` : solarStatus.remainingLabel}
+                    </span>
+                  </>
+                )}
               </div>
 
               <div className="flex items-center gap-1.5">
@@ -435,6 +683,27 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
                 >
                   {wakeLockActive ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setShowSosModal(true)}
+                  title="Botón rápido de auxilio y ubicación GPS"
+                  aria-label="Auxilio SOS"
+                  className="min-h-[34px] px-2.5 rounded-lg text-[11px] font-extrabold border border-rose-500/70 bg-rose-600 hover:bg-rose-700 text-white inline-flex items-center gap-1 transition-colors"
+                >
+                  <ShieldAlert className="w-3.5 h-3.5" />
+                  SOS
+                </button>
+                {riderPrefs.voiceEnabled && (
+                  <span
+                    title={`Avisos por voz cada ${riderPrefs.voiceIntervalKm} km`}
+                    className={`min-h-[34px] px-2 rounded-lg text-[11px] font-semibold border inline-flex items-center gap-1 ${smallToggleClass(
+                      true
+                    )}`}
+                  >
+                    <Volume2 className="w-3.5 h-3.5" />
+                    {riderPrefs.voiceIntervalKm}k
+                  </span>
+                )}
                 {onOpenSettings && (
                   <button
                     type="button"
@@ -450,6 +719,74 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
                 )}
               </div>
             </div>
+
+            {/* Live Wind Relative Indicator & Active Bike Quick Selector */}
+            {(relativeWind || bikes.length > 1) && (
+              <div
+                className={`mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                  isCasio ? 'text-slate-200' : metaTextClass
+                }`}
+              >
+                {relativeWind && (
+                  <button
+                    type="button"
+                    onClick={onOpenWeatherTab}
+                    title={`Viento ${relativeWind.windKmh} km/h desde el ${relativeWind.fromCardinal}. Tocá para ver pronóstico completo.`}
+                    className={`min-h-[30px] px-2.5 py-1 rounded-lg border inline-flex items-center gap-2 font-semibold transition-colors ${
+                      relativeWind.status === 'headwind'
+                        ? 'border-rose-500/45 bg-rose-500/12 text-rose-600 dark:text-rose-300'
+                        : relativeWind.status === 'tailwind'
+                          ? 'border-emerald-500/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                          : relativeWind.status === 'crosswind'
+                            ? 'border-amber-500/45 bg-amber-500/12 text-amber-700 dark:text-amber-300'
+                            : smallToggleClass(false)
+                    }`}
+                  >
+                    <span
+                      className="w-4 h-4 rounded-full bg-current/15 flex items-center justify-center shrink-0"
+                      aria-hidden="true"
+                    >
+                      <svg
+                        viewBox="0 0 16 16"
+                        className="w-3 h-3 transition-transform duration-300"
+                        style={{ transform: `rotate(${relativeWind.arrowRotationDeg}deg)` }}
+                      >
+                        <path
+                          d="M8 2 L12.2 12 L8 9.6 L3.8 12 Z"
+                          fill="currentColor"
+                        />
+                      </svg>
+                    </span>
+                    <Wind className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                    <span className="font-mono tabular-nums">
+                      {relativeWind.label} · {relativeWind.windKmh} km/h
+                    </span>
+                  </button>
+                )}
+
+                {bikes.length > 1 && (
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold">
+                    <Bike className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+                    <select
+                      aria-label="Bicicleta activa"
+                      value={activeBike.id}
+                      onChange={(e) => onSelectActiveBike(e.target.value)}
+                      className={`min-h-[30px] px-2 rounded-lg border text-[11px] font-semibold ${
+                        isCasio || isNeon || isTitanium
+                          ? 'border-slate-600 bg-slate-800 text-slate-100'
+                          : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100'
+                      }`}
+                    >
+                      {bikes.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
+            )}
 
             {isCasio && (
               <div className="mt-2.5 flex items-center justify-between text-[10px] font-mono uppercase tracking-widest text-slate-400 px-1">
@@ -657,9 +994,168 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
           </div>
         </div>
 
-        {/* Right: Live Map + Elevation Curve */}
+        {/* Right: Live Map + GPX Guide Toolbar + Elevation Curve */}
         <div className="lg:col-span-7 flex flex-col gap-5">
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2">
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2 space-y-2">
+            {/* Compact GPX Guide & Track Color Bar */}
+            <div className="px-1.5 pt-1 flex flex-wrap items-center justify-between gap-2">
+              <input
+                ref={gpxInputRef}
+                type="file"
+                accept=".gpx,application/gpx+xml,application/xml,text/xml"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void onImportGpxFile(f);
+                  e.target.value = '';
+                }}
+              />
+
+              {guideRoute ? (
+                <div
+                  className={`flex items-center gap-2.5 rounded-xl border px-3 py-2 text-xs min-w-0 flex-1 ${
+                    guideStatus?.isOffRoute
+                      ? 'border-rose-500/70 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200'
+                      : 'border-violet-500/40 bg-violet-50 dark:bg-violet-950/30 text-violet-900 dark:text-violet-100'
+                  }`}
+                >
+                  <div
+                    className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                      guideStatus?.isOffRoute
+                        ? 'bg-rose-500/15 text-rose-600 dark:text-rose-300'
+                        : 'bg-violet-600 text-white'
+                    }`}
+                  >
+                    {guideStatus?.isOffRoute ? (
+                      <AlertTriangle className="w-4 h-4" />
+                    ) : guideStatus?.nextTurn ? (
+                      (() => {
+                        const dir: TurnDirection = guideStatus.nextTurn.direction;
+                        if (dir === 'left' || dir === 'slight_left' || dir === 'sharp_left') {
+                          return <CornerUpLeft className="w-4 h-4" />;
+                        }
+                        if (dir === 'right' || dir === 'slight_right' || dir === 'sharp_right') {
+                          return <CornerUpRight className="w-4 h-4" />;
+                        }
+                        if (dir === 'uturn' || dir === 'roundabout') {
+                          return <RotateCcw className="w-4 h-4" />;
+                        }
+                        if (dir === 'arrive') {
+                          return <Flag className="w-4 h-4" />;
+                        }
+                        return <ArrowUp className="w-4 h-4" />;
+                      })()
+                    ) : (
+                      <Navigation className="w-4 h-4" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    {guideStatus?.isOffRoute ? (
+                      <>
+                        <p className="font-bold truncate">
+                          Fuera de ruta ({guideStatus.offRouteMeters} m) · Volvé al trazo
+                        </p>
+                        <p className="text-[11px] font-mono tabular-nums truncate opacity-85">
+                          {guideRoute.name} · Faltan {formatDistanceKm(guideStatus.remainingMeters)} km
+                        </p>
+                      </>
+                    ) : guideStatus?.nextTurn ? (
+                      <>
+                        <p className="font-bold truncate">
+                          {guideStatus.nextTurn.distanceMeters >= 1000
+                            ? `En ${(guideStatus.nextTurn.distanceMeters / 1000).toFixed(1)} km`
+                            : guideStatus.nextTurn.distanceMeters <= 30
+                              ? 'Ahora'
+                              : `En ${Math.round(guideStatus.nextTurn.distanceMeters / 10) * 10} m`}{' '}
+                          · {guideStatus.nextTurn.instruction}
+                        </p>
+                        <p className="text-[11px] font-mono tabular-nums truncate opacity-85">
+                          {guideRoute.name} · Faltan {formatDistanceKm(guideStatus.remainingMeters)} km ({guideStatus.progressPct}%)
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <p className="font-bold truncate">Guía: {guideRoute.name}</p>
+                        <p className="text-[11px] font-mono tabular-nums truncate opacity-85">
+                          {guideStatus
+                            ? `En ruta · Faltan ${formatDistanceKm(guideStatus.remainingMeters)} km (${guideStatus.progressPct}%)`
+                            : `Total ${formatDistanceKm(guideRoute.totalDistanceMeters)} km`}
+                        </p>
+                      </>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onClearGuideRoute}
+                    aria-label="Quitar ruta guía"
+                    className="min-h-[30px] min-w-[30px] rounded-lg hover:bg-black/10 dark:hover:bg-white/10 flex items-center justify-center shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {status !== 'idle' && trackPoints.length >= 1 && onReturnToStart && (
+                    <button
+                      type="button"
+                      disabled={returningToStart || gps.lat === null}
+                      onClick={() => void handleTriggerReturnToStart()}
+                      className="min-h-[34px] px-3 py-1 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-45 whitespace-nowrap"
+                    >
+                      {returningToStart ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Home className="w-3.5 h-3.5" />
+                      )}
+                      Volver al inicio
+                    </button>
+                  )}
+                  {onOpenRoutePlanner && (
+                    <button
+                      type="button"
+                      onClick={onOpenRoutePlanner}
+                      className="min-h-[34px] px-3 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Route className="w-3.5 h-3.5" />
+                      Planificar ruta
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => gpxInputRef.current?.click()}
+                    className="min-h-[34px] px-3 py-1 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
+                    Cargar GPX
+                  </button>
+                </div>
+              )}
+
+              {/* Track Color Mode Selector */}
+              <div className="inline-flex items-center rounded-xl bg-slate-100 dark:bg-slate-800 p-0.5 shrink-0">
+                {(
+                  [
+                    { id: 'solid', label: 'Traza' },
+                    { id: 'speed', label: 'Velocidad' },
+                    { id: 'grade', label: 'Pendiente' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onChangeTrackColorMode(opt.id)}
+                    className={`min-h-[30px] px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                      riderPrefs.trackColorMode === opt.id
+                        ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <VectorOfflineMap
               layerStyle={layerStyle}
               offlineOnly={offlineOnlyMode}
@@ -668,6 +1164,9 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
               gpsLng={gps.lng}
               gpsAccuracyM={gps.accuracyM}
               trackPoints={trackPoints}
+              trackColorMode={riderPrefs.trackColorMode}
+              guideRoute={guideRoute}
+              customMarkers={customMarkers}
               photos={photos}
               highlightPoint={hoverPoint}
               onSelectPhoto={onSelectPhoto}
@@ -792,25 +1291,101 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
               </select>
             </div>
 
-            <div className="flex items-center gap-2.5 pt-2">
+            <div>
+              <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                Tipo de salida / terreno
+              </span>
+              <div className="grid grid-cols-4 gap-1.5">
+                {RIDE_TERRAIN_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setRideTerrainTag(opt.id)}
+                    className={`min-h-[38px] px-2 rounded-xl border text-xs font-semibold transition-colors ${
+                      rideTerrainTag === opt.id
+                        ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {bikes.length > 1 && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Bicicleta usada
+                </label>
+                <select
+                  value={rideBikeId || activeBike.id}
+                  onChange={(e) => setRideBikeId(e.target.value)}
+                  className="w-full min-h-[42px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-900 dark:text-white"
+                >
+                  {bikes.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Notas de la salida (opcional)
+              </label>
+              <textarea
+                rows={2}
+                maxLength={500}
+                value={rideNotes}
+                onChange={(e) => setRideNotes(e.target.value)}
+                placeholder="Ej. Ripio firme, viento en contra al regreso, salí con amigos..."
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white resize-none"
+              />
+            </div>
+
+            <div className="space-y-2.5 pt-2">
               <button
                 type="button"
-                onClick={() => setShowSaveModal(false)}
-                className="flex-1 min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-700 dark:text-slate-200"
+                disabled={savingRide || !rideTitle.trim()}
+                onClick={(ev) => void handleConfirmSaveRide(ev, true)}
+                className="w-full min-h-[46px] rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50"
               >
-                Seguir grabando
+                <Film className="w-4 h-4" />
+                {savingRide ? 'Guardando...' : 'Guardar y crear video 3D'}
               </button>
-              <button
-                type="submit"
-                disabled={savingRide}
-                className="flex-1 min-h-[44px] rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50"
-              >
-                <Check className="w-4 h-4" />
-                {savingRide ? 'Guardando...' : 'Guardar'}
-              </button>
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowSaveModal(false)}
+                  className="flex-1 min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-700 dark:text-slate-200"
+                >
+                  Seguir grabando
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingRide}
+                  className="flex-1 min-h-[44px] rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                  <Check className="w-4 h-4" />
+                  {savingRide ? 'Guardando...' : 'Solo guardar'}
+                </button>
+              </div>
             </div>
           </form>
         </div>
+      )}
+
+      {/* Emergency SOS Quick-Send Modal */}
+      {showSosModal && (
+        <SosModal
+          gps={gps}
+          riderPrefs={riderPrefs}
+          onOpenSettings={() => onOpenSettings?.()}
+          onClose={() => setShowSosModal(false)}
+        />
       )}
     </div>
   );

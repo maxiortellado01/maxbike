@@ -581,3 +581,38 @@ export async function deleteDriveRideFolder(accessToken: string, folderId: strin
     method: 'DELETE',
   });
 }
+
+export async function uploadRecapVideoToDrive(
+  accessToken: string,
+  ride: Ride,
+  videoBlob: Blob,
+  fileName: string
+): Promise<{ fileId: string; folderName: string }> {
+  const rootId = await ensureMaxBikeRootFolder(accessToken);
+  const desiredName = buildRideFolderName(ride);
+  let folder = await findRideFolderInDrive(accessToken, ride.id);
+  let folderId = folder?.id;
+  if (!folderId) {
+    folderId = await createDriveFolder(accessToken, desiredName, rootId, {
+      maxbikeRideId: ride.id,
+      maxbikeKind: 'ride-folder',
+    });
+  }
+
+  const metadata: Record<string, unknown> = {
+    name: fileName,
+    parents: [folderId],
+    description: `Video resumen 3D MaxBike (${ride.title} · ${ride.region})`,
+    appProperties: {
+      maxbikeRideId: ride.id,
+      maxbikeKind: 'ride-recap-video',
+    },
+  };
+
+  const fileId = await uploadMultipartFile(accessToken, metadata, videoBlob);
+  return {
+    fileId,
+    folderName: folder?.name || desiredName,
+  };
+}
+

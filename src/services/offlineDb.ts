@@ -1,7 +1,16 @@
-import type { DownloadedRegionMeta, MapLayerStyle, Ride, RidePhoto, TrackPoint, WeatherSnapshot } from '../types/ride';
+import type {
+  CustomMapMarker,
+  DownloadedRegionMeta,
+  MapLayerStyle,
+  PlannedRoute,
+  Ride,
+  RidePhoto,
+  TrackPoint,
+  WeatherSnapshot,
+} from '../types/ride';
 
 const DB_NAME = 'pedalsur_offline_db';
-const DB_VERSION = 3;
+const DB_VERSION = 5;
 
 export interface ActiveRideDraft {
   id: 'current';
@@ -67,6 +76,12 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains('activeRideDraft')) {
         db.createObjectStore('activeRideDraft', { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains('plannedRoutes')) {
+        db.createObjectStore('plannedRoutes', { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains('customMarkers')) {
+        db.createObjectStore('customMarkers', { keyPath: 'id' });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -346,6 +361,74 @@ export async function clearActiveRideDraft(): Promise<void> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction('activeRideDraft', 'readwrite');
     tx.objectStore('activeRideDraft').delete('current');
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function savePlannedRouteLocal(route: PlannedRoute): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('plannedRoutes', 'readwrite');
+    tx.objectStore('plannedRoutes').put(route);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function getAllPlannedRoutesLocal(): Promise<PlannedRoute[]> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('plannedRoutes', 'readonly');
+    const req = tx.objectStore('plannedRoutes').getAll();
+    req.onsuccess = () => {
+      const items = (req.result as PlannedRoute[]) || [];
+      items.sort((a, b) => (b.updatedAtMs || b.createdAtMs || 0) - (a.updatedAtMs || a.createdAtMs || 0));
+      resolve(items);
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function deletePlannedRouteLocal(routeId: string): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('plannedRoutes', 'readwrite');
+    tx.objectStore('plannedRoutes').delete(routeId);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function saveCustomMarkerLocal(marker: CustomMapMarker): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('customMarkers', 'readwrite');
+    tx.objectStore('customMarkers').put(marker);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function getAllCustomMarkersLocal(): Promise<CustomMapMarker[]> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('customMarkers', 'readonly');
+    const req = tx.objectStore('customMarkers').getAll();
+    req.onsuccess = () => {
+      const items = (req.result as CustomMapMarker[]) || [];
+      items.sort((a, b) => (b.updatedAtMs || b.createdAtMs || 0) - (a.updatedAtMs || a.createdAtMs || 0));
+      resolve(items);
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function deleteCustomMarkerLocal(markerId: string): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('customMarkers', 'readwrite');
+    tx.objectStore('customMarkers').delete(markerId);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });

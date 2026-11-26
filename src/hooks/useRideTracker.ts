@@ -13,10 +13,26 @@ import {
   saveRideLocal,
   saveVideoBlobLocal,
 } from '../services/offlineDb';
+import { evaluateGuideProgress } from '../services/gpxGuide';
 import { interpolateTrackAtTime } from '../services/photoMatcher';
 import { extractVideoMetadata } from '../services/videoUtils';
+import {
+  announceHydrationReminder,
+  announceKmMilestone,
+  announceNutritionReminder,
+  announceOffRoute,
+  announceTurnCue,
+} from '../services/voiceCoach';
 import { fetchElevationFallback } from '../services/weatherService';
-import type { Ride, RidePhoto, TrackPoint } from '../types/ride';
+import type {
+  GuideNavigationStatus,
+  GuideRoute,
+  Ride,
+  RidePhoto,
+  RideReminderBanner,
+  RideTerrainTag,
+  TrackPoint,
+} from '../types/ride';
 
 const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation');
 
@@ -35,7 +51,20 @@ export interface LiveGpsState {
   isNativeBackground: boolean;
 }
 
-export function useRideTracker(userId: string | null, batterySaverMode = false) {
+export interface RideTrackerOptions {
+  voiceEnabled?: boolean;
+  voiceIntervalKm?: 1 | 2 | 5 | 10;
+  hydrationEnabled?: boolean;
+  hydrationIntervalMin?: 15 | 20 | 30 | 45;
+  nutritionIntervalMin?: 0 | 30 | 45 | 60;
+  guideRoute?: GuideRoute | null;
+}
+
+export function useRideTracker(
+  userId: string | null,
+  batterySaverMode = false,
+  options?: RideTrackerOptions
+) {
   const isNative = Capacitor.isNativePlatform();
   const [status, setStatus] = useState<TrackerStatus>('idle');
   const [autoPauseEnabled, setAutoPauseEnabled] = useState(true);
@@ -68,6 +97,8 @@ export function useRideTracker(userId: string | null, batterySaverMode = false) 
   const [minAltitudeM, setMinAltitudeM] = useState<number | null>(null);
   const [maxAltitudeM, setMaxAltitudeM] = useState<number | null>(null);
   const [currentGradePct, setCurrentGradePct] = useState(0);
+  const [guideStatus, setGuideStatus] = useState<GuideNavigationStatus | null>(null);
+  const [activeReminder, setActiveReminder] = useState<RideReminderBanner | null>(null);
 
   const activeRideIdRef = useRef<string>('');
   const startedAtRef = useRef<number>(0);
@@ -100,12 +131,30 @@ export function useRideTracker(userId: string | null, batterySaverMode = false) 
   const maxAltRef = useRef<number | null>(null);
   const maxSpdRef = useRef<number>(0);
   const gradeRef = useRef<number>(0);
+  const voiceEnabledRef = useRef<boolean>(Boolean(options?.voiceEnabled));
+  const voiceIntervalKmRef = useRef<number>(options?.voiceIntervalKm ?? 5);
+  const hydrationEnabledRef = useRef<boolean>(Boolean(options?.hydrationEnabled));
+  const hydrationIntervalMinRef = useRef<number>(options?.hydrationIntervalMin ?? 20);
+  const nutritionIntervalMinRef = useRef<number>(options?.nutritionIntervalMin ?? 45);
+  const guideRouteRef = useRef<GuideRoute | null>(options?.guideRoute ?? null);
+  const lastAnnouncedMilestoneRef = useRef<number>(0);
+  const lastOffRouteVoiceTsRef = useRef<number>(0);
+  const lastHydrationStepRef = useRef<number>(0);
+  const lastNutritionStepRef = useRef<number>(0);
+  const announcedTurnKeysRef = useRef<Set<string>>(new Set());
+  const guideStatusRef = useRef<GuideNavigationStatus | null>(null);
 
   statusRef.current = status;
   autoPauseRef.current = autoPauseEnabled;
   batterySaverRef.current = batterySaverMode;
   isVisibleRef.current = isPageVisible;
   photosRef.current = photos;
+  voiceEnabledRef.current = Boolean(options?.voiceEnabled);
+  voiceIntervalKmRef.current = options?.voiceIntervalKm ?? 5;
+  hydrationEnabledRef.current = Boolean(options?.hydrationEnabled);
+  hydrationIntervalMinRef.current = options?.hydrationIntervalMin ?? 20;
+  nutritionIntervalMinRef.current = options?.nutritionIntervalMin ?? 45;
+  guideRouteRef.current = options?.guideRoute ?? null;
 
   const persistDraftNow = useCallback(() => {
     const st = statusRef.current;
@@ -138,12 +187,30 @@ export function useRideTracker(userId: string | null, batterySaverMode = false) 
     setMaxSpeedKmh(Number(maxSpdRef.current.toFixed(1)));
     setCurrentGradePct(gradeRef.current);
     setMovingSeconds(Math.floor(movingAccumMsRef.current / 1000));
+    setGuideStatus(guideStatusRef.current);
 
     if (statusRef.current === 'recording' && startedAtRef.current > 0) {
       const elapsedMs = Math.max(0, Date.now() - startedAtRef.current - pausedAccumMsRef.current);
       setElapsedSeconds(Math.floor(elapsedMs / 1000));
     }
   }, []);
+
+  // Recompute guide navigation status immediately when a new guide route is loaded or cleared
+  useEffect(() => {
+    announcedTurnKeysRef.current.clear();
+    const g = options?.guideRoute ?? null;
+    if (!g) {
+      guideStatusRef.current = null;
+      setGuideStatus(null);
+      return;
+    }
+    const curr = latestGpsRef.current;
+    if (curr.lat !== null && curr.lng !== null) {
+      const nav = evaluateGuideProgress(curr.lat, curr.lng, g);
+      guideStatusRef.current = nav;
+      setGuideStatus(nav);
+    }
+  }, [options?.guideRoute]);
 
   // Track screen/tab visibility to suspend heavy UI/map redraws, save draft, & pause idle GPS when hidden
   useEffect(() => {
@@ -229,6 +296,46 @@ export function useRideTracker(userId: string | null, batterySaverMode = false) 
 
       lastSpeedRef.current = rawSpeedKmh;
 
+      // Evaluate GPX guide route progress even before pressing Start (and while recording)
+      const activeGuide = guideRouteRef.current;
+      if (activeGuide && activeGuide.points.length >= 2) {
+        const nav = evaluateGuideProgress(latitude, longitude, activeGuide);
+        guideStatusRef.current = nav;
+        if (isVisibleRef.current) {
+          setGuideStatus(nav);
+        }
+        if (
+          statusRef.current === 'recording' &&
+          nav.isOffRoute &&
+          voiceEnabledRef.current &&
+          nowTs - lastOffRouteVoiceTsRef.current > 45_000
+        ) {
+          lastOffRouteVoiceTsRef.current = nowTs;
+          announceOffRoute(nav.offRouteMeters);
+        } else if (
+          statusRef.current === 'recording' &&
+          !nav.isOffRoute &&
+          voiceEnabledRef.current &&
+          nav.nextTurn
+        ) {
+          const cue = nav.nextTurn;
+          const farKey = `${activeGuide.id}:${cue.cueIndex}:far`;
+          const nearKey = `${activeGuide.id}:${cue.cueIndex}:near`;
+          if (cue.distanceMeters <= 40 && !announcedTurnKeysRef.current.has(nearKey)) {
+            announcedTurnKeysRef.current.add(nearKey);
+            announcedTurnKeysRef.current.add(farKey);
+            announceTurnCue(cue.instruction, cue.distanceMeters);
+          } else if (
+            cue.distanceMeters > 45 &&
+            cue.distanceMeters <= 140 &&
+            !announcedTurnKeysRef.current.has(farKey)
+          ) {
+            announcedTurnKeysRef.current.add(farKey);
+            announceTurnCue(cue.instruction, cue.distanceMeters);
+          }
+        }
+      }
+
       if (statusRef.current !== 'recording') return;
 
       // Reject low-accuracy fixes (> 45 m)
@@ -239,8 +346,51 @@ export function useRideTracker(userId: string | null, batterySaverMode = false) 
         const dtMs = Math.max(0, nowTs - lastMovingTickTsRef.current);
         if (dtMs > 0 && dtMs < 120_000 && (!autoPauseRef.current || rawSpeedKmh >= 1.5)) {
           movingAccumMsRef.current += dtMs;
+          const movingSecNow = Math.floor(movingAccumMsRef.current / 1000);
           if (isVisibleRef.current) {
-            setMovingSeconds(Math.floor(movingAccumMsRef.current / 1000));
+            setMovingSeconds(movingSecNow);
+          }
+
+          // Hydration & nutrition reminders driven by active pedaling time
+          if (hydrationEnabledRef.current && movingSecNow >= 60) {
+            const movingMin = Math.floor(movingSecNow / 60);
+            const nutInterval = nutritionIntervalMinRef.current;
+            const hydInterval = Math.max(10, hydrationIntervalMinRef.current);
+
+            if (nutInterval > 0) {
+              const nutStep = Math.floor(movingMin / nutInterval);
+              if (nutStep > lastNutritionStepRef.current && nutStep >= 1) {
+                lastNutritionStepRef.current = nutStep;
+                // Avoid double-triggering hydration at the exact same minute
+                lastHydrationStepRef.current = Math.max(
+                  lastHydrationStepRef.current,
+                  Math.floor(movingMin / hydInterval)
+                );
+                setActiveReminder({
+                  kind: 'nutrition',
+                  title: `Hora de comer algo (${movingMin} min pedaleando)`,
+                  detail: 'Comé una fruta, barra o gel y tomá agua para sostener la energía.',
+                  triggeredAt: nowTs,
+                });
+                if (voiceEnabledRef.current) {
+                  announceNutritionReminder(movingMin);
+                }
+              }
+            }
+
+            const hydStep = Math.floor(movingMin / hydInterval);
+            if (hydStep > lastHydrationStepRef.current && hydStep >= 1) {
+              lastHydrationStepRef.current = hydStep;
+              setActiveReminder({
+                kind: 'hydration',
+                title: `Recordatorio de hidratación (${movingMin} min)`,
+                detail: 'Tomá unos tragos de agua aunque todavía no sientas sed.',
+                triggeredAt: nowTs,
+              });
+              if (voiceEnabledRef.current) {
+                announceHydrationReminder(movingMin);
+              }
+            }
           }
         }
       }
@@ -269,6 +419,20 @@ export function useRideTracker(userId: string | null, batterySaverMode = false) 
         }
 
         distAccumRef.current += dist;
+
+        // Voice announcement on every N-km milestone
+        if (voiceEnabledRef.current) {
+          const intervalKm = Math.max(1, voiceIntervalKmRef.current);
+          const completedKm = distAccumRef.current / 1000;
+          const milestoneStep = Math.floor(completedKm / intervalKm);
+          if (milestoneStep > lastAnnouncedMilestoneRef.current && milestoneStep >= 1) {
+            lastAnnouncedMilestoneRef.current = milestoneStep;
+            const kmReached = milestoneStep * intervalKm;
+            const movSec = Math.max(1, Math.floor(movingAccumMsRef.current / 1000));
+            const avgKmh = (distAccumRef.current / 1000) / (movSec / 3600);
+            announceKmMilestone(kmReached, avgKmh, movSec);
+          }
+        }
 
         if (dist >= 15) {
           const grade = ((smoothedEle - last.ele) / dist) * 100;
@@ -540,6 +704,15 @@ export function useRideTracker(userId: string | null, batterySaverMode = false) 
     maxAltRef.current = null;
     maxSpdRef.current = 0;
     gradeRef.current = 0;
+    lastAnnouncedMilestoneRef.current = 0;
+    lastOffRouteVoiceTsRef.current = 0;
+    lastHydrationStepRef.current = 0;
+    lastNutritionStepRef.current = 0;
+    setActiveReminder(null);
+  }, []);
+
+  const dismissReminder = useCallback(() => {
+    setActiveReminder(null);
   }, []);
 
   const startRide = useCallback(() => {
@@ -727,7 +900,17 @@ export function useRideTracker(userId: string | null, batterySaverMode = false) 
   );
 
   const finishAndSaveRide = useCallback(
-    async (title: string, regionOverride?: string, weatherSummary = ''): Promise<{ ride: Ride; photos: RidePhoto[] }> => {
+    async (
+      title: string,
+      regionOverride?: string,
+      weatherSummary = '',
+      extraMeta?: {
+        terrainTag?: RideTerrainTag;
+        notes?: string;
+        bikeId?: string;
+        bikeName?: string;
+      }
+    ): Promise<{ ride: Ride; photos: RidePhoto[] }> => {
       const rideId = activeRideIdRef.current || `ride_${Date.now()}`;
       const endedAt = Date.now();
       const startedAt = startedAtRef.current || endedAt - elapsedSeconds * 1000;
@@ -770,6 +953,10 @@ export function useRideTracker(userId: string | null, batterySaverMode = false) 
         maxAltitudeM: stats.maxAltitudeM,
         photoCount: photos.length,
         weatherSummary: weatherSummary.slice(0, 200),
+        terrainTag: extraMeta?.terrainTag,
+        notes: extraMeta?.notes?.trim() ? extraMeta.notes.trim().slice(0, 500) : undefined,
+        bikeId: extraMeta?.bikeId?.trim() ? extraMeta.bikeId.trim().slice(0, 64) : undefined,
+        bikeName: extraMeta?.bikeName?.trim() ? extraMeta.bikeName.trim().slice(0, 50) : undefined,
         trackPoints: finalTrack,
         synced: false,
         createdAtMs: startedAt,
@@ -836,6 +1023,9 @@ export function useRideTracker(userId: string | null, batterySaverMode = false) 
     minAltitudeM,
     maxAltitudeM,
     currentGradePct,
+    guideStatus,
+    activeReminder,
+    dismissReminder,
     autoPauseEnabled,
     setAutoPauseEnabled,
     wakeLockActive,

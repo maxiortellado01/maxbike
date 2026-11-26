@@ -1,12 +1,15 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ArrowDown,
   ArrowLeftRight,
   ArrowUp,
   ArrowUpToLine,
   BatteryCharging,
+  Bike,
   Check,
+  Droplets,
   EyeOff,
+  Flame,
   LayoutGrid,
   Lock,
   Moon,
@@ -14,8 +17,13 @@ import {
   PauseCircle,
   Plus,
   RotateCcw,
+  ShieldAlert,
   Sun,
   Sunrise,
+  Target,
+  Trash2,
+  Volume2,
+  Wrench,
 } from 'lucide-react';
 import {
   DEFAULT_ODOMETER_LAYOUT,
@@ -24,10 +32,25 @@ import {
   ODOMETER_METRICS_MAP,
 } from '../data/odometerLayouts';
 import { ODOMETER_THEMES } from '../data/odometerThemes';
+import {
+  BIKE_TYPE_LABELS,
+  computeBikeTotalKm,
+  createDefaultBikeProfile,
+  getActiveBike,
+  getMaintenanceSummaryForComponents,
+  getNormalizedBikes,
+  syncGarageWithBikes,
+} from '../services/riderPrefs';
+import { isSpeechSupported, speakTestSample } from '../services/voiceCoach';
 import type {
+  BikeGarageConfig,
+  BikeProfile,
+  BikeType,
   OdometerLayoutConfig,
   OdometerMetricId,
   OdometerThemeId,
+  Ride,
+  RiderPreferences,
   ThemePreference,
 } from '../types/ride';
 
@@ -37,8 +60,15 @@ interface SettingsViewProps {
   odometerLayout: OdometerLayoutConfig;
   onChangeOdometerLayout: (layout: OdometerLayoutConfig) => void;
   totalHistoryDistanceMeters: number;
+  activeRideDistanceMeters: number;
+  rides: Ride[];
+  riderPrefs: RiderPreferences;
+  onChangeRiderPrefs: (next: RiderPreferences) => void;
+  bikeGarage: BikeGarageConfig;
+  onChangeBikeGarage: (next: BikeGarageConfig) => void;
   themePreference: ThemePreference;
   isDark: boolean;
+  solarWindow?: { sunriseLabel: string; sunsetLabel: string } | null;
   onChangeThemePreference: (next: ThemePreference) => void;
   autoPauseEnabled: boolean;
   onToggleAutoPause: (enabled: boolean) => void;
@@ -154,8 +184,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   odometerLayout,
   onChangeOdometerLayout,
   totalHistoryDistanceMeters,
+  activeRideDistanceMeters,
+  rides,
+  riderPrefs,
+  onChangeRiderPrefs,
+  bikeGarage,
+  onChangeBikeGarage,
   themePreference,
   isDark,
+  solarWindow,
   onChangeThemePreference,
   autoPauseEnabled,
   onToggleAutoPause,
@@ -165,12 +202,113 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onToggleBatterySaver,
   onBackToOdometer,
 }) => {
+  const [newMaintName, setNewMaintName] = useState('');
+  const [newMaintInterval, setNewMaintInterval] = useState('500');
+  const [voiceTestFeedback, setVoiceTestFeedback] = useState<string | null>(null);
+
+  // Multi-bike garage creation state (#6)
+  const [showAddBikeForm, setShowAddBikeForm] = useState(false);
+  const [newBikeName, setNewBikeName] = useState('');
+  const [newBikeType, setNewBikeType] = useState<BikeType>('mtb');
+  const [newBikeWeight, setNewBikeWeight] = useState('12.5');
+  const [newBikeBaseKm, setNewBikeBaseKm] = useState('0');
+
   const { heroMetrics, secondaryMetrics, baseTotalKm } = odometerLayout;
   const activeSet = new Set<OdometerMetricId>([...heroMetrics, ...secondaryMetrics]);
   const hiddenMetrics = ODOMETER_METRICS.filter((m) => !activeSet.has(m.id));
 
   const historyKm = totalHistoryDistanceMeters / 1000;
-  const combinedTotalKm = (baseTotalKm || 0) + historyKm;
+  const combinedTotalKm = (baseTotalKm || 0) + historyKm + activeRideDistanceMeters / 1000;
+
+  const bikes = getNormalizedBikes(bikeGarage);
+  const activeBike = getActiveBike(bikeGarage);
+  const activeBikeTotalKm = computeBikeTotalKm(
+    activeBike,
+    rides,
+    bikeGarage,
+    activeRideDistanceMeters,
+    baseTotalKm || 0
+  );
+  const maintenanceSummary = getMaintenanceSummaryForComponents(
+    activeBike.components,
+    activeBikeTotalKm
+  );
+  const speechAvailable = isSpeechSupported();
+
+  const updateActiveBike = (updater: (bike: BikeProfile) => BikeProfile) => {
+    const nextBikes = bikes.map((b) => (b.id === activeBike.id ? updater(b) : b));
+    onChangeBikeGarage(syncGarageWithBikes(nextBikes, activeBike.id));
+  };
+
+  const handleSelectBike = (bikeId: string) => {
+    onChangeBikeGarage(syncGarageWithBikes(bikes, bikeId));
+  };
+
+  const handleAddBike = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (bikes.length >= 10) return;
+    const cleanName = newBikeName.trim();
+    if (!cleanName) return;
+    const parsedWeight = Number.parseFloat(newBikeWeight.replace(',', '.'));
+    const parsedBaseKm = Number.parseFloat(newBikeBaseKm.replace(',', '.'));
+    const created = createDefaultBikeProfile(
+      `bike_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      cleanName,
+      newBikeType,
+      Number.isFinite(parsedWeight) ? parsedWeight : 11,
+      Number.isFinite(parsedBaseKm) ? parsedBaseKm : 0
+    );
+    onChangeBikeGarage(syncGarageWithBikes([...bikes, created], created.id));
+    setNewBikeName('');
+    setNewBikeWeight('12');
+    setNewBikeBaseKm('0');
+    setShowAddBikeForm(false);
+  };
+
+  const handleDeleteActiveBike = () => {
+    if (bikes.length <= 1) return;
+    const remaining = bikes.filter((b) => b.id !== activeBike.id);
+    onChangeBikeGarage(syncGarageWithBikes(remaining, remaining[0].id));
+  };
+
+  const handleMarkServiceDone = (itemId: string) => {
+    const roundedNowKm = Math.round(activeBikeTotalKm * 10) / 10;
+    updateActiveBike((bike) => ({
+      ...bike,
+      components: bike.components.map((c) =>
+        c.id === itemId ? { ...c, lastServiceKm: roundedNowKm, lastServiceAt: Date.now() } : c
+      ),
+    }));
+  };
+
+  const handleAddMaintenanceItem = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = newMaintName.trim();
+    const interval = Math.max(20, Math.min(50_000, Math.round(Number(newMaintInterval) || 500)));
+    if (!cleanName) return;
+    updateActiveBike((bike) => ({
+      ...bike,
+      components: [
+        ...bike.components,
+        {
+          id: `maint_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          name: cleanName.slice(0, 70),
+          intervalKm: interval,
+          lastServiceKm: Math.round(activeBikeTotalKm * 10) / 10,
+          lastServiceAt: Date.now(),
+        },
+      ],
+    }));
+    setNewMaintName('');
+    setNewMaintInterval('500');
+  };
+
+  const handleDeleteMaintenanceItem = (itemId: string) => {
+    updateActiveBike((bike) => ({
+      ...bike,
+      components: bike.components.filter((c) => c.id !== itemId),
+    }));
+  };
 
   const applyPreset = (presetId: (typeof ODOMETER_LAYOUT_PRESETS)[number]['id']) => {
     const preset = ODOMETER_LAYOUT_PRESETS.find((p) => p.id === presetId);
@@ -291,7 +429,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               Aspecto y temas del Odómetro
             </h2>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Elegí el estilo visual que más te guste para pedalear de día o de noche. Se guarda automáticamente en tu dispositivo.
+              Elegí el estilo visual que más te guste para pedalear de día o de noche. Todos tus ajustes, Mi Bici y contacto SOS se guardan en tu dispositivo y se sincronizan con tu cuenta de Google.
             </p>
           </div>
           <button
@@ -610,7 +748,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
           <h3 className="text-sm font-bold text-slate-900 dark:text-white">Modo Día / Noche de la aplicación</h3>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            En modo Automático cambia a oscuro al anochecer (19:30 a 06:30).
+            {solarWindow
+              ? `En modo Automático cambia a oscuro al atardecer según tu GPS (hoy: atardecer ${solarWindow.sunsetLabel} · amanecer ${solarWindow.sunriseLabel}).`
+              : 'En modo Automático cambia a oscuro automáticamente al atardecer según tu ubicación GPS.'}
           </p>
           <div className="grid grid-cols-3 gap-2 pt-1">
             {[
@@ -721,6 +861,642 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </p>
         </section>
       </div>
+
+      {/* Section 4: Multi-Bike Garage & Component Maintenance (#6) */}
+      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Wrench className="w-5 h-5 text-amber-500" />
+              Mi Garaje y Mantenimiento ({bikes.length})
+            </h2>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              Llevá el desgaste separado por cada bicicleta. La bici activa se usa en el odómetro y al guardar cada salida.
+            </p>
+          </div>
+          {bikes.length < 10 && (
+            <button
+              type="button"
+              onClick={() => setShowAddBikeForm((v) => !v)}
+              className="min-h-[38px] px-3.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              {showAddBikeForm ? 'Cancelar' : 'Agregar bici'}
+            </button>
+          )}
+        </div>
+
+        {/* Add Bike Inline Form */}
+        {showAddBikeForm && (
+          <form
+            onSubmit={handleAddBike}
+            className="rounded-xl border border-sky-500/40 bg-sky-50/50 dark:bg-sky-950/20 p-4 space-y-3"
+          >
+            <p className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+              <Bike className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+              Nueva bicicleta en tu garaje
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              <input
+                type="text"
+                maxLength={50}
+                value={newBikeName}
+                onChange={(e) => setNewBikeName(e.target.value)}
+                placeholder="Ej. Venzo Raptor R29"
+                className="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
+              />
+              <select
+                value={newBikeType}
+                onChange={(e) => setNewBikeType(e.target.value as BikeType)}
+                className="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
+              >
+                {(Object.keys(BIKE_TYPE_LABELS) as BikeType[]).map((t) => (
+                  <option key={t} value={t}>
+                    {BIKE_TYPE_LABELS[t]}
+                  </option>
+                ))}
+              </select>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="number"
+                  min={5}
+                  max={40}
+                  step="0.5"
+                  value={newBikeWeight}
+                  onChange={(e) => setNewBikeWeight(e.target.value)}
+                  aria-label="Peso de la bicicleta en kilos"
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono text-slate-900 dark:text-white"
+                />
+                <span className="text-xs text-slate-500 shrink-0">kg</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="number"
+                  min={0}
+                  max={999999}
+                  step="1"
+                  value={newBikeBaseKm}
+                  onChange={(e) => setNewBikeBaseKm(e.target.value)}
+                  aria-label="Kilómetros previos de la bici"
+                  placeholder="0"
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono text-slate-900 dark:text-white"
+                />
+                <span className="text-xs text-slate-500 shrink-0">km prev.</span>
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={!newBikeName.trim()}
+                className="min-h-[38px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-40"
+              >
+                Guardar bicicleta
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* Bike Switcher Strip */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          {bikes.map((bike) => {
+            const isSelected = bike.id === activeBike.id;
+            const bikeKm = computeBikeTotalKm(
+              bike,
+              rides,
+              bikeGarage,
+              activeRideDistanceMeters,
+              baseTotalKm || 0
+            );
+            const bikeOverdue = getMaintenanceSummaryForComponents(bike.components, bikeKm).overdueCount;
+            return (
+              <button
+                key={bike.id}
+                type="button"
+                onClick={() => handleSelectBike(bike.id)}
+                className={`text-left rounded-xl border p-3 transition-colors space-y-1 ${
+                  isSelected
+                    ? 'border-sky-500 ring-2 ring-sky-500/20 bg-sky-50/60 dark:bg-sky-950/30'
+                    : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
+                    <Bike className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                    {bike.name}
+                  </span>
+                  {bikeOverdue > 0 ? (
+                    <span className="px-1.5 py-0.5 rounded-md bg-rose-500/15 text-rose-600 dark:text-rose-400 text-[10px] font-bold shrink-0">
+                      {bikeOverdue} venc.
+                    </span>
+                  ) : isSelected ? (
+                    <span className="px-1.5 py-0.5 rounded-md bg-sky-600 text-white text-[10px] font-bold shrink-0">
+                      Activa
+                    </span>
+                  ) : null}
+                </div>
+                <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                  {BIKE_TYPE_LABELS[bike.type]} · {bike.weightKg} kg · {bikeKm.toFixed(1)} km
+                </p>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Active Bike Profile Editor */}
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+              Editando: {activeBike.name} ·{' '}
+              <span className="font-mono text-sky-700 dark:text-sky-300">
+                {activeBikeTotalKm.toFixed(1)} km acumulados
+              </span>
+            </span>
+            {bikes.length > 1 && (
+              <button
+                type="button"
+                onClick={handleDeleteActiveBike}
+                className="min-h-[32px] px-2.5 rounded-lg border border-rose-200 dark:border-rose-900/60 text-rose-600 dark:text-rose-400 text-[11px] font-semibold inline-flex items-center gap-1 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Quitar bici
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+            <div>
+              <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">Nombre</label>
+              <input
+                type="text"
+                maxLength={50}
+                value={activeBike.name}
+                onChange={(e) => updateActiveBike((b) => ({ ...b, name: e.target.value }))}
+                aria-label="Nombre de la bicicleta activa"
+                className="w-full min-h-[38px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">Tipo</label>
+              <select
+                value={activeBike.type}
+                onChange={(e) => updateActiveBike((b) => ({ ...b, type: e.target.value as BikeType }))}
+                className="w-full min-h-[38px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
+              >
+                {(Object.keys(BIKE_TYPE_LABELS) as BikeType[]).map((t) => (
+                  <option key={t} value={t}>
+                    {BIKE_TYPE_LABELS[t]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">Peso (kg)</label>
+              <input
+                type="number"
+                min={5}
+                max={40}
+                step="0.5"
+                value={activeBike.weightKg}
+                onChange={(e) => {
+                  const val = Number.parseFloat(e.target.value);
+                  if (Number.isFinite(val)) {
+                    updateActiveBike((b) => ({
+                      ...b,
+                      weightKg: Math.max(5, Math.min(40, Math.round(val * 10) / 10)),
+                    }));
+                  }
+                }}
+                className="w-full min-h-[38px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono text-slate-900 dark:text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">Km previos de esta bici</label>
+              <input
+                type="number"
+                min={0}
+                max={999999}
+                step="1"
+                value={activeBike.baseKm || ''}
+                placeholder="0"
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  const val = raw === '' ? 0 : Number.parseFloat(raw);
+                  if (Number.isFinite(val) && val >= 0) {
+                    updateActiveBike((b) => ({
+                      ...b,
+                      baseKm: Math.min(999_999, Math.round(val * 10) / 10),
+                    }));
+                  }
+                }}
+                className="w-full min-h-[38px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono text-slate-900 dark:text-white"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="space-y-2.5">
+          {maintenanceSummary.items.map((item) => (
+            <div
+              key={item.id}
+              className={`rounded-xl border p-3.5 space-y-2 ${
+                item.status === 'overdue'
+                  ? 'border-rose-400/60 bg-rose-50/50 dark:bg-rose-950/25'
+                  : item.status === 'soon'
+                    ? 'border-amber-400/60 bg-amber-50/50 dark:bg-amber-950/20'
+                    : 'border-slate-200 dark:border-slate-800'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-slate-900 dark:text-white truncate">{item.name}</p>
+                  <p className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                    Uso: {item.kmSinceService} / {item.intervalKm} km ·{' '}
+                    {item.status === 'overdue' ? (
+                      <span className="font-bold text-rose-600 dark:text-rose-400">
+                        Vencido hace {Math.abs(item.remainingKm)} km
+                      </span>
+                    ) : (
+                      <span>Faltan {item.remainingKm} km</span>
+                    )}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleMarkServiceDone(item.id)}
+                    className="min-h-[36px] px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    Service hecho
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteMaintenanceItem(item.id)}
+                    aria-label={`Eliminar ${item.name}`}
+                    className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-rose-600 hover:border-rose-300"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <progress
+                value={item.wearPct}
+                max={100}
+                className={`w-full h-2 rounded-full overflow-hidden [&::-webkit-progress-bar]:bg-slate-200 dark:[&::-webkit-progress-bar]:bg-slate-800 ${
+                  item.status === 'overdue'
+                    ? '[&::-webkit-progress-value]:bg-rose-500 [&::-moz-progress-bar]:bg-rose-500'
+                    : item.status === 'soon'
+                      ? '[&::-webkit-progress-value]:bg-amber-500 [&::-moz-progress-bar]:bg-amber-500'
+                      : '[&::-webkit-progress-value]:bg-emerald-500 [&::-moz-progress-bar]:bg-emerald-500'
+                }`}
+              />
+            </div>
+          ))}
+        </div>
+
+        {/* Add Custom Maintenance Item */}
+        <form onSubmit={handleAddMaintenanceItem} className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            maxLength={70}
+            value={newMaintName}
+            onChange={(e) => setNewMaintName(e.target.value)}
+            placeholder="Nuevo control (ej. Rotar cubiertas, líquido tubeless...)"
+            className="flex-1 min-w-[200px] min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
+          />
+          <div className="flex items-center gap-1.5">
+            <span className="text-xs text-slate-500">Cada</span>
+            <input
+              type="number"
+              min={20}
+              max={50000}
+              value={newMaintInterval}
+              onChange={(e) => setNewMaintInterval(e.target.value)}
+              aria-label="Intervalo en kilómetros"
+              className="w-24 min-h-[42px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tabular-nums text-slate-900 dark:text-white"
+            />
+            <span className="text-xs text-slate-500">km</span>
+          </div>
+          <button
+            type="submit"
+            disabled={!newMaintName.trim()}
+            className="min-h-[42px] px-4 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-40 whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            Agregar
+          </button>
+        </form>
+      </section>
+
+      {/* Section 5: Voice Coach + Calories Profile + Emergency SOS Contact */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        {/* Voice Coach */}
+        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Volume2 className="w-4 h-4 text-sky-500" />
+                Avisos por voz en ruta
+              </h3>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Te anuncia por parlante o auriculares cada cuántos kilómetros llevás, velocidad promedio, tiempo y desvíos de ruta GPX.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                onChangeRiderPrefs({ ...riderPrefs, voiceEnabled: !riderPrefs.voiceEnabled })
+              }
+              className={`min-h-[34px] px-3 rounded-lg text-xs font-bold shrink-0 ${
+                riderPrefs.voiceEnabled
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {riderPrefs.voiceEnabled ? 'Activo' : 'Off'}
+            </button>
+          </div>
+
+          <div className="space-y-2">
+            <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">Avisar cada:</p>
+            <div className="grid grid-cols-4 gap-2">
+              {([1, 2, 5, 10] as const).map((km) => (
+                <button
+                  key={km}
+                  type="button"
+                  onClick={() => onChangeRiderPrefs({ ...riderPrefs, voiceIntervalKm: km })}
+                  className={`min-h-[40px] rounded-xl border text-xs font-mono font-bold transition-colors ${
+                    riderPrefs.voiceIntervalKm === km
+                      ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {km} km
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <button
+              type="button"
+              disabled={!speechAvailable}
+              onClick={() => {
+                const ok = speakTestSample();
+                setVoiceTestFeedback(
+                  ok ? 'Reproduciendo ejemplo en español...' : 'Tu dispositivo no habilitó síntesis de voz.'
+                );
+                setTimeout(() => setVoiceTestFeedback(null), 3500);
+              }}
+              className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 disabled:opacity-40"
+            >
+              <Volume2 className="w-3.5 h-3.5 text-sky-500" />
+              Probar voz
+            </button>
+            {voiceTestFeedback && (
+              <span className="text-[11px] text-sky-600 dark:text-sky-400">{voiceTestFeedback}</span>
+            )}
+          </div>
+        </section>
+
+        {/* Physical Profile (Calories) */}
+        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Flame className="w-4 h-4 text-amber-500" />
+              Perfil físico y Calorías
+            </h3>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              Se usa para estimar las calorías quemadas según velocidad, tiempo en movimiento y desnivel subido.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Tu peso (kg)
+              </label>
+              <input
+                type="number"
+                min={30}
+                max={200}
+                value={riderPrefs.riderWeightKg}
+                onChange={(e) => {
+                  const val = Math.max(30, Math.min(200, Math.round(Number(e.target.value) || 75)));
+                  onChangeRiderPrefs({ ...riderPrefs, riderWeightKg: val });
+                }}
+                className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono tabular-nums text-slate-900 dark:text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Peso bici + carga (kg)
+              </label>
+              <input
+                type="number"
+                min={5}
+                max={40}
+                step="0.5"
+                value={riderPrefs.bikeWeightKg}
+                onChange={(e) => {
+                  const val = Math.max(5, Math.min(40, Number(e.target.value) || 11));
+                  onChangeRiderPrefs({ ...riderPrefs, bikeWeightKg: val });
+                }}
+                className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono tabular-nums text-slate-900 dark:text-white"
+              />
+            </div>
+          </div>
+
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            Podés sumar la métrica <strong>Calorías</strong> al tablero principal desde la sección <em>Disposición y datos en pantalla</em> de arriba.
+          </p>
+        </section>
+
+        {/* Hydration & Nutrition Reminders */}
+        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Droplets className="w-4 h-4 text-sky-500" />
+                Alertas de hidratación y comida
+              </h3>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Te avisa en pantalla (y por voz si tenés el entrenador activado) según tu tiempo real pedaleando.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                onChangeRiderPrefs({ ...riderPrefs, hydrationEnabled: !riderPrefs.hydrationEnabled })
+              }
+              className={`min-h-[34px] px-3 rounded-lg text-xs font-bold shrink-0 ${
+                riderPrefs.hydrationEnabled
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {riderPrefs.hydrationEnabled ? 'Activo' : 'Off'}
+            </button>
+          </div>
+
+          <div className="space-y-2">
+            <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">Tomar agua cada:</p>
+            <div className="grid grid-cols-4 gap-2">
+              {([15, 20, 30, 45] as const).map((min) => (
+                <button
+                  key={min}
+                  type="button"
+                  onClick={() => onChangeRiderPrefs({ ...riderPrefs, hydrationIntervalMin: min })}
+                  className={`min-h-[38px] rounded-xl border text-xs font-mono font-bold transition-colors ${
+                    riderPrefs.hydrationIntervalMin === min
+                      ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {min} min
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">Comer algo / energía cada:</p>
+            <div className="grid grid-cols-4 gap-2">
+              {(
+                [
+                  { v: 0, label: 'Off' },
+                  { v: 30, label: '30 min' },
+                  { v: 45, label: '45 min' },
+                  { v: 60, label: '60 min' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.v}
+                  type="button"
+                  onClick={() => onChangeRiderPrefs({ ...riderPrefs, nutritionIntervalMin: opt.v })}
+                  className={`min-h-[38px] rounded-xl border text-xs font-mono font-bold transition-colors ${
+                    riderPrefs.nutritionIntervalMin === opt.v
+                      ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Weekly & Monthly KM Goals */}
+        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Target className="w-4 h-4 text-emerald-500" />
+              Metas de kilómetros
+            </h3>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              Definí tus objetivos semanal y mensual para seguir el progreso y tu racha en la pestaña Historial → Estadísticas.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Meta semanal (km)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={2000}
+                value={riderPrefs.weeklyGoalKm}
+                onChange={(e) => {
+                  const val = Math.max(0, Math.min(2000, Math.round(Number(e.target.value) || 0)));
+                  onChangeRiderPrefs({ ...riderPrefs, weeklyGoalKm: val });
+                }}
+                className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono tabular-nums text-slate-900 dark:text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Meta mensual (km)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={10000}
+                value={riderPrefs.monthlyGoalKm}
+                onChange={(e) => {
+                  const val = Math.max(0, Math.min(10000, Math.round(Number(e.target.value) || 0)));
+                  onChangeRiderPrefs({ ...riderPrefs, monthlyGoalKm: val });
+                }}
+                className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono tabular-nums text-slate-900 dark:text-white"
+              />
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {/* Section 6: Emergency SOS Contact */}
+      <section className="rounded-2xl border border-rose-500/30 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">
+        <div>
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <ShieldAlert className="w-4 h-4 text-rose-500" />
+            Contacto de emergencia (Botón SOS)
+          </h3>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            Configurá un número de WhatsApp (con código de país, ej. 54911...) para enviarle tu ubicación exacta en 2 toques desde el botón SOS del Odómetro.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Nombre del contacto
+            </label>
+            <input
+              type="text"
+              maxLength={60}
+              value={riderPrefs.sosContactName}
+              onChange={(e) =>
+                onChangeRiderPrefs({ ...riderPrefs, sosContactName: e.target.value })
+              }
+              placeholder="Ej. Familia / Compañero de ruta"
+              className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Teléfono WhatsApp (con código de país)
+            </label>
+            <input
+              type="tel"
+              maxLength={32}
+              value={riderPrefs.sosPhone}
+              onChange={(e) =>
+                onChangeRiderPrefs({ ...riderPrefs, sosPhone: e.target.value })
+              }
+              placeholder="Ej. +54 9 11 1234-5678"
+              className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono text-slate-900 dark:text-white"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+            Mensaje de auxilio predeterminado
+          </label>
+          <input
+            type="text"
+            maxLength={240}
+            value={riderPrefs.sosMessage}
+            onChange={(e) =>
+              onChangeRiderPrefs({ ...riderPrefs, sosMessage: e.target.value })
+            }
+            className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
+          />
+        </div>
+      </section>
     </div>
   );
 };

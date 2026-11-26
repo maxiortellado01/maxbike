@@ -12,7 +12,147 @@ export type OdometerMetricId =
   | 'elapsed_time'
   | 'altitude'
   | 'elevation'
-  | 'grade';
+  | 'grade'
+  | 'calories';
+
+export type TrackColorMode = 'solid' | 'speed' | 'grade';
+
+export type TurnDirection =
+  | 'straight'
+  | 'slight_left'
+  | 'left'
+  | 'sharp_left'
+  | 'slight_right'
+  | 'right'
+  | 'sharp_right'
+  | 'uturn'
+  | 'roundabout'
+  | 'arrive';
+
+export interface RouteTurnCue {
+  lat: number;
+  lng: number;
+  pointIndex: number;
+  direction: TurnDirection;
+  instruction: string;
+  streetName?: string;
+}
+
+export type RoutePlanMode = 'bike' | 'direct';
+
+export interface GuidePoint {
+  lat: number;
+  lng: number;
+  ele?: number;
+}
+
+export interface GuideRoute {
+  id: string;
+  name: string;
+  points: GuidePoint[];
+  waypoints?: GuidePoint[];
+  turns?: RouteTurnCue[];
+  totalDistanceMeters: number;
+  source: 'gpx' | 'history' | 'planned';
+  loadedAt: number;
+}
+
+export interface PlannedRoute {
+  id: string;
+  ownerId: string;
+  name: string;
+  mode: RoutePlanMode;
+  waypoints: GuidePoint[];
+  points: GuidePoint[];
+  turns: RouteTurnCue[];
+  totalDistanceMeters: number;
+  estimatedMinutes: number;
+  elevationGainM?: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+  synced: boolean;
+}
+
+export interface RideReminderBanner {
+  kind: 'hydration' | 'nutrition';
+  title: string;
+  detail: string;
+  triggeredAt: number;
+}
+
+export interface NextTurnCueStatus {
+  direction: TurnDirection;
+  instruction: string;
+  distanceMeters: number;
+  cueIndex: number;
+}
+
+export interface GuideNavigationStatus {
+  offRouteMeters: number;
+  isOffRoute: boolean;
+  remainingMeters: number;
+  progressPct: number;
+  nextTurn?: NextTurnCueStatus | null;
+}
+
+export type BikeType = 'ruta' | 'mtb' | 'gravel' | 'urbana';
+
+export interface BikeMaintenanceItem {
+  id: string;
+  name: string;
+  intervalKm: number;
+  lastServiceKm: number;
+  lastServiceAt?: number;
+}
+
+export interface BikeProfile {
+  id: string;
+  name: string;
+  type: BikeType;
+  weightKg: number;
+  baseKm: number;
+  components: BikeMaintenanceItem[];
+}
+
+export interface BikeGarageConfig {
+  bikeName: string;
+  components: BikeMaintenanceItem[];
+  activeBikeId?: string;
+  bikes?: BikeProfile[];
+}
+
+export type CustomMapMarkerCategory = 'water' | 'shop' | 'danger' | 'viewpoint' | 'rest';
+
+export interface CustomMapMarker {
+  id: string;
+  ownerId: string;
+  name: string;
+  category: CustomMapMarkerCategory;
+  note: string;
+  lat: number;
+  lng: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+  synced: boolean;
+}
+
+export type RideTerrainTag = 'ruta' | 'rural' | 'mtb' | 'urbano';
+
+export interface RiderPreferences {
+  riderWeightKg: number;
+  bikeWeightKg: number;
+  voiceEnabled: boolean;
+  voiceIntervalKm: 1 | 2 | 5 | 10;
+  hydrationEnabled: boolean;
+  hydrationIntervalMin: 15 | 20 | 30 | 45;
+  nutritionIntervalMin: 0 | 30 | 45 | 60;
+  weeklyGoalKm: number;
+  monthlyGoalKm: number;
+  sosContactName: string;
+  sosPhone: string;
+  sosMessage: string;
+  trackColorMode: TrackColorMode;
+}
 
 export type OdometerLayoutPresetId =
   | 'standard'
@@ -27,6 +167,15 @@ export interface OdometerLayoutConfig {
   heroMetrics: OdometerMetricId[]; // 1 or 2 metrics
   secondaryMetrics: OdometerMetricId[]; // 0..N ordered metrics
   baseTotalKm: number; // Optional starting odometer mileage prior to using the app
+}
+
+export interface SyncedUserSettings {
+  clientUpdatedAtMs: number;
+  odometerTheme: OdometerThemeId;
+  batterySaverMode: boolean;
+  odometerLayout: OdometerLayoutConfig;
+  riderPrefs: RiderPreferences;
+  bikeGarage: BikeGarageConfig;
 }
 
 export type MapLayerStyle = 'standard' | 'topo';
@@ -76,6 +225,10 @@ export interface Ride {
   maxAltitudeM: number;
   photoCount: number;
   weatherSummary: string;
+  terrainTag?: RideTerrainTag;
+  notes?: string;
+  bikeId?: string;
+  bikeName?: string;
   trackPoints: TrackPoint[];
   synced: boolean;
   createdAtMs: number;

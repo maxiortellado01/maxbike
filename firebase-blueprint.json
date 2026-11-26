@@ -130,6 +130,28 @@
           "description": "Short summary of weather conditions during ride",
           "maxLength": 200
         },
+        "terrainTag": {
+          "type": "string",
+          "enum": ["ruta", "rural", "mtb", "urbano"],
+          "description": "Optional terrain or riding discipline tag"
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional cyclist ride notes",
+          "maxLength": 500
+        },
+        "bikeId": {
+          "type": "string",
+          "description": "Optional bike profile identifier from garage",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bikeName": {
+          "type": "string",
+          "description": "Optional bike name snapshot at ride time",
+          "maxLength": 50
+        },
         "trackPoints": {
           "type": "array",
           "description": "Bounded array of sampled GPS points with altitude and timestamp"
@@ -238,6 +260,239 @@
         "capturedAt",
         "createdAt"
       ]
+    },
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "Private cyclist settings including odometer theme/layout, battery saver, voice coach, calories profile, emergency SOS contact, and bike maintenance garage.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Settings document identifier (preferences)",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clientUpdatedAtMs": {
+          "type": "number",
+          "description": "Client epoch milliseconds of last local modification for multi-device merge"
+        },
+        "odometerTheme": {
+          "type": "string",
+          "enum": ["classic", "casio", "neon", "rally", "titanium"],
+          "description": "Selected visual odometer cockpit theme"
+        },
+        "batterySaverMode": {
+          "type": "boolean",
+          "description": "Extreme battery saver mode toggle"
+        },
+        "odometerLayout": {
+          "type": "object",
+          "description": "Customizable odometer preset, hero metrics, secondary metrics, and prior baseTotalKm"
+        },
+        "riderPrefs": {
+          "type": "object",
+          "description": "Cyclist weight, bike weight, voice coach interval, hydration/nutrition intervals, weekly/monthly km goals, SOS emergency contact, and track color mode"
+        },
+        "bikeGarage": {
+          "type": "object",
+          "description": "Active bike name/components plus optional multi-bike array (max 10 bikes) with per-bike maintenance intervals"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "clientUpdatedAtMs",
+        "odometerTheme",
+        "batterySaverMode",
+        "odometerLayout",
+        "riderPrefs",
+        "bikeGarage",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlannedRoute": {
+      "title": "PlannedRoute",
+      "description": "Cyclist planned route created by tapping waypoints on the map or imported from GPX, saved for future turn-by-turn GPS navigation.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Planned route identifier",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "User-given name for the planned route",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["bike", "direct"],
+          "description": "Routing mode used when building the route"
+        },
+        "waypoints": {
+          "type": "array",
+          "description": "Bounded list of user-selected map waypoints (max 50)"
+        },
+        "points": {
+          "type": "array",
+          "description": "Bounded list of sampled route geometry points with optional elevation (max 600)"
+        },
+        "turns": {
+          "type": "array",
+          "description": "Bounded list of turn-by-turn navigation cues (max 80)"
+        },
+        "totalDistanceMeters": {
+          "type": "number",
+          "description": "Total planned route distance in meters"
+        },
+        "estimatedMinutes": {
+          "type": "number",
+          "description": "Estimated cycling duration in minutes"
+        },
+        "elevationGainM": {
+          "type": "number",
+          "description": "Estimated cumulative elevation gain in meters"
+        },
+        "createdAtMs": {
+          "type": "number",
+          "description": "Client creation epoch milliseconds"
+        },
+        "updatedAtMs": {
+          "type": "number",
+          "description": "Client last update epoch milliseconds"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "mode",
+        "waypoints",
+        "points",
+        "turns",
+        "totalDistanceMeters",
+        "estimatedMinutes",
+        "createdAtMs",
+        "updatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CustomMapMarker": {
+      "title": "CustomMapMarker",
+      "description": "Personal cyclist map waypoint (water, bike shop, hazard, viewpoint, rest stop) synced across devices.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Marker identifier",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Marker label",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "enum": ["water", "shop", "danger", "viewpoint", "rest"],
+          "description": "Marker category"
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional note about the location",
+          "maxLength": 240
+        },
+        "lat": {
+          "type": "number",
+          "description": "Latitude (-90 to 90)"
+        },
+        "lng": {
+          "type": "number",
+          "description": "Longitude (-180 to 180)"
+        },
+        "createdAtMs": {
+          "type": "number",
+          "description": "Client creation epoch milliseconds"
+        },
+        "updatedAtMs": {
+          "type": "number",
+          "description": "Client update epoch milliseconds"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "category",
+        "note",
+        "lat",
+        "lng",
+        "createdAtMs",
+        "updatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -245,9 +500,21 @@
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Private user profile and theme preferences"
     },
+    "/users/{userId}/settings/{settingsId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "Private synced cyclist preferences, odometer layout, SOS contact, and multi-bike maintenance garage"
+    },
+    "/users/{userId}/plannedRoutes/{routeId}": {
+      "schema": { "$ref": "#/entities/PlannedRoute" },
+      "description": "Saved planned cycling routes created on the map for future GPS guidance"
+    },
+    "/users/{userId}/customMarkers/{markerId}": {
+      "schema": { "$ref": "#/entities/CustomMapMarker" },
+      "description": "Personal cyclist map markers (water, bike shops, hazards, viewpoints, rest stops)"
+    },
     "/users/{userId}/rides/{rideId}": {
       "schema": { "$ref": "#/entities/Ride" },
-      "description": "Cyclist GPS rides with altitude profile and metrics"
+      "description": "Cyclist GPS rides with altitude profile, terrain tags, notes, bike assignment, and metrics"
     },
     "/users/{userId}/rides/{rideId}/photos/{photoId}": {
       "schema": { "$ref": "#/entities/RidePhoto" },

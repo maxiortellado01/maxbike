@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { Moon, Sun, Sunrise, WifiOff, X } from 'lucide-react';
 import { Header } from './components/Header';
@@ -11,37 +11,85 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { SettingsView } from './components/SettingsView';
 import { WeatherView } from './components/WeatherView';
 import { DEFAULT_ODOMETER_LAYOUT, normalizeOdometerLayout } from './data/odometerLayouts';
-import { googleLogout, googleSignIn, initAuth, subscribeDriveToken } from './firebase';
+import {
+  formatAuthErrorEs,
+  googleLogout,
+  googleSignIn,
+  initAuth,
+  subscribeDriveToken,
+} from './firebase';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { useRideTracker } from './hooks/useRideTracker';
 import { useThemeMode } from './hooks/useThemeMode';
 import { GoogleSignInButton } from './components/GoogleSignInButton';
 import {
+  deleteCustomMarkerFromCloud,
+  deletePlannedRouteFromCloud,
   deleteRideFromCloud,
   ensureUserProfile,
+  pullCloudCustomMarkersToLocal,
+  pullCloudPlannedRoutesToLocal,
   pullCloudRidesToLocal,
+  saveUserSettingsToCloud,
+  syncAllPendingCustomMarkers,
+  syncAllPendingPlannedRoutes,
   syncAllPendingRides,
+  syncCustomMarkerToCloud,
+  syncPlannedRouteToCloud,
   syncRideToCloud,
+  syncUserSettingsWithCloud,
+  updateRideMetadataInCloud,
   updateUserThemePreference,
 } from './services/cloudSync';
 import { backupRideToDrive, fetchDriveFileBlob } from './services/driveBackup';
 import {
+  deleteCustomMarkerLocal,
+  deletePlannedRouteLocal,
   deleteRideLocal,
+  getAllCustomMarkersLocal,
+  getAllPlannedRoutesLocal,
   getAllRidesLocal,
   getPhotosForRideLocal,
   getVideoBlobLocal,
+  saveCustomMarkerLocal,
+  savePlannedRouteLocal,
   saveRideLocal,
   saveVideoBlobLocal,
 } from './services/offlineDb';
+import { createGuideRouteFromRide, parseGpxToGuideRoute } from './services/gpxGuide';
+import { buildReturnToStartGuide, plannedRouteToGuideRoute } from './services/routePlanner';
+import {
+  getAllBikesOverdueCount,
+  getLocalSettingsOwnerUid,
+  getLocalSettingsUpdatedAtMs,
+  getNormalizedBikes,
+  loadActiveGuideRoute,
+  loadBikeGarage,
+  loadRiderPrefs,
+  saveActiveGuideRoute,
+  saveBikeGarage,
+  saveRiderPrefs,
+  setLocalSettingsOwnerUid,
+  setLocalSettingsUpdatedAtMs,
+  syncGarageWithBikes,
+} from './services/riderPrefs';
 import { fetchRealtimeWeather } from './services/weatherService';
 import type {
   AppTab,
+  BikeGarageConfig,
+  CustomMapMarker,
+  GuideRoute,
   MapLayerStyle,
   OdometerLayoutConfig,
   OdometerThemeId,
+  PlannedRoute,
   Ride,
   RidePhoto,
+  RiderPreferences,
+  RideTerrainTag,
+  SyncedUserSettings,
   ThemePreference,
+  TrackColorMode,
   WeatherSnapshot,
 } from './types/ride';
 
@@ -87,11 +135,17 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [rides, setRides] = useState<Ride[]>([]);
+  const [plannedRoutes, setPlannedRoutes] = useState<PlannedRoute[]>([]);
+  const [customMarkers, setCustomMarkers] = useState<CustomMapMarker[]>([]);
+  const [autoStartPlannerTrigger, setAutoStartPlannerTrigger] = useState(0);
   const [offlineOnlyMode, setOfflineOnlyMode] = useState(false);
   const [layerStyle, setLayerStyle] = useState<MapLayerStyle>('standard');
   const [odometerTheme, setOdometerTheme] = useState<OdometerThemeId>(readInitialOdoTheme);
   const [odometerLayout, setOdometerLayout] = useState<OdometerLayoutConfig>(readInitialOdoLayout);
   const [batterySaverMode, setBatterySaverMode] = useState<boolean>(readInitialBatterySaver);
+  const [riderPrefs, setRiderPrefs] = useState<RiderPreferences>(loadRiderPrefs);
+  const [bikeGarage, setBikeGarage] = useState<BikeGarageConfig>(() => loadBikeGarage(0));
+  const [guideRoute, setGuideRoute] = useState<GuideRoute | null>(loadActiveGuideRoute);
 
   const [weather, setWeather] = useState<WeatherSnapshot | null>(null);
   const [weatherLoading, setWeatherLoading] = useState(false);
@@ -99,11 +153,40 @@ export default function App() {
   const [selectedVideoUrl, setSelectedVideoUrl] = useState<string | null>(null);
   const [loadingVideo, setLoadingVideo] = useState(false);
   const [videoError, setVideoError] = useState<string | null>(null);
+  const [autoOpenRecapRideId, setAutoOpenRecapRideId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
+  const settingsPushTimerRef = useRef<number | null>(null);
+  const latestSettingsRef = useRef<SyncedUserSettings>({
+    clientUpdatedAtMs: getLocalSettingsUpdatedAtMs(),
+    odometerTheme,
+    batterySaverMode,
+    odometerLayout,
+    riderPrefs,
+    bikeGarage,
+  });
+  latestSettingsRef.current = {
+    clientUpdatedAtMs: latestSettingsRef.current.clientUpdatedAtMs,
+    odometerTheme,
+    batterySaverMode,
+    odometerLayout,
+    riderPrefs,
+    bikeGarage,
+  };
+
   const isOnline = useOnlineStatus();
-  const { preference, setPreference, isDark } = useThemeMode();
-  const tracker = useRideTracker(user?.uid ?? null, batterySaverMode);
+  const tracker = useRideTracker(user?.uid ?? null, batterySaverMode, {
+    voiceEnabled: riderPrefs.voiceEnabled,
+    voiceIntervalKm: riderPrefs.voiceIntervalKm,
+    hydrationEnabled: riderPrefs.hydrationEnabled,
+    hydrationIntervalMin: riderPrefs.hydrationIntervalMin,
+    nutritionIntervalMin: riderPrefs.nutritionIntervalMin,
+    guideRoute,
+  });
+  const { preference, setPreference, isDark, solarWindow } = useThemeMode(
+    tracker.gps.lat,
+    tracker.gps.lng
+  );
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -118,10 +201,24 @@ export default function App() {
     return items;
   }, []);
 
-  // Load local rides immediately on boot (works offline)
+  const refreshLocalPlannedRoutes = useCallback(async () => {
+    const items = await getAllPlannedRoutesLocal();
+    setPlannedRoutes(items);
+    return items;
+  }, []);
+
+  const refreshLocalCustomMarkers = useCallback(async () => {
+    const items = await getAllCustomMarkersLocal();
+    setCustomMarkers(items);
+    return items;
+  }, []);
+
+  // Load local rides, planned routes & personal markers immediately on boot (works offline)
   useEffect(() => {
     void refreshLocalRides();
-  }, [refreshLocalRides]);
+    void refreshLocalPlannedRoutes();
+    void refreshLocalCustomMarkers();
+  }, [refreshLocalCustomMarkers, refreshLocalPlannedRoutes, refreshLocalRides]);
 
   // Load local or Google Drive video blob when a video marker/card is opened
   useEffect(() => {
@@ -188,6 +285,54 @@ export default function App() {
     };
   }, []);
 
+  const applyRemoteSettings = useCallback((remote: SyncedUserSettings) => {
+    setOdometerTheme(remote.odometerTheme);
+    setBatterySaverMode(remote.batterySaverMode);
+    setOdometerLayout(remote.odometerLayout);
+    setRiderPrefs(remote.riderPrefs);
+    setBikeGarage(remote.bikeGarage);
+    latestSettingsRef.current = remote;
+
+    try {
+      localStorage.setItem(ODO_THEME_STORAGE_KEY, remote.odometerTheme);
+      localStorage.setItem(ODO_LAYOUT_STORAGE_KEY, JSON.stringify(remote.odometerLayout));
+      localStorage.setItem(BATTERY_SAVER_STORAGE_KEY, String(remote.batterySaverMode));
+    } catch {
+      // Ignore storage quota errors
+    }
+    saveRiderPrefs(remote.riderPrefs);
+    saveBikeGarage(remote.bikeGarage);
+    setLocalSettingsUpdatedAtMs(remote.clientUpdatedAtMs);
+  }, []);
+
+  const scheduleCloudSettingsPush = useCallback(
+    (nextSnapshot: SyncedUserSettings) => {
+      latestSettingsRef.current = nextSnapshot;
+      setLocalSettingsUpdatedAtMs(nextSnapshot.clientUpdatedAtMs);
+
+      if (!user || !isOnline || offlineOnlyMode) return;
+      if (settingsPushTimerRef.current) {
+        window.clearTimeout(settingsPushTimerRef.current);
+      }
+      const targetUser = user;
+      settingsPushTimerRef.current = window.setTimeout(() => {
+        settingsPushTimerRef.current = null;
+        void saveUserSettingsToCloud(targetUser, latestSettingsRef.current).catch(() => {
+          // Local changes remain saved and will sync on next online session
+        });
+      }, 700);
+    },
+    [isOnline, offlineOnlyMode, user]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (settingsPushTimerRef.current) {
+        window.clearTimeout(settingsPushTimerRef.current);
+      }
+    };
+  }, []);
+
   const handleCloudSync = useCallback(
     async (targetUser: User, silent = false) => {
       if (!navigator.onLine || offlineOnlyMode) return;
@@ -197,15 +342,42 @@ export default function App() {
         if (remotePref !== preference) {
           setPreference(remotePref);
         }
+
+        const storedOwnerUid = getLocalSettingsOwnerUid();
+        const isDifferentAccount = Boolean(storedOwnerUid && storedOwnerUid !== targetUser.uid);
+        const localForSync: SyncedUserSettings = isDifferentAccount
+          ? { ...latestSettingsRef.current, clientUpdatedAtMs: 0 }
+          : latestSettingsRef.current;
+
+        const settingsSync = await syncUserSettingsWithCloud(targetUser, localForSync);
+        setLocalSettingsOwnerUid(targetUser.uid);
+        if (settingsSync.direction === 'pulled') {
+          applyRemoteSettings(settingsSync.settings);
+        } else if (settingsSync.direction === 'pushed') {
+          latestSettingsRef.current = settingsSync.settings;
+          setLocalSettingsUpdatedAtMs(settingsSync.settings.clientUpdatedAtMs);
+        }
+
         const currentLocal = await getAllRidesLocal();
         const uploaded = await syncAllPendingRides(targetUser, currentLocal);
         await pullCloudRidesToLocal(targetUser);
         await refreshLocalRides();
+
+        const localPlans = await getAllPlannedRoutesLocal();
+        await syncAllPendingPlannedRoutes(targetUser, localPlans);
+        await pullCloudPlannedRoutesToLocal(targetUser);
+        await refreshLocalPlannedRoutes();
+
+        const localMarkers = await getAllCustomMarkersLocal();
+        await syncAllPendingCustomMarkers(targetUser, localMarkers);
+        await pullCloudCustomMarkersToLocal(targetUser);
+        await refreshLocalCustomMarkers();
+
         if (!silent) {
           showToast(
             uploaded > 0
-              ? `Sincronizado: ${uploaded} recorridos subidos y tu historial actualizado.`
-              : 'Historial en la nube sincronizado.'
+              ? `Sincronizado: ${uploaded} recorridos, rutas, marcadores, ajustes y garaje.`
+              : 'Historial, rutas, marcadores, ajustes, garaje y SOS sincronizados.'
           );
         }
       } catch (err) {
@@ -216,7 +388,16 @@ export default function App() {
         setIsSyncing(false);
       }
     },
-    [offlineOnlyMode, preference, refreshLocalRides, setPreference, showToast]
+    [
+      applyRemoteSettings,
+      offlineOnlyMode,
+      preference,
+      refreshLocalCustomMarkers,
+      refreshLocalPlannedRoutes,
+      refreshLocalRides,
+      setPreference,
+      showToast,
+    ]
   );
 
   useEffect(() => {
@@ -283,8 +464,8 @@ export default function App() {
           ? 'Sesión iniciada y Google Drive conectado (15 GB disponibles para tus fotos).'
           : 'Sesión iniciada con Google.'
       );
-    } catch {
-      showToast('No se pudo completar el inicio de sesión con Google.');
+    } catch (err) {
+      showToast(formatAuthErrorEs(err));
     }
   };
 
@@ -312,6 +493,11 @@ export default function App() {
     } catch {
       // Ignore storage quota errors
     }
+    scheduleCloudSettingsPush({
+      ...latestSettingsRef.current,
+      odometerTheme: next,
+      clientUpdatedAtMs: Date.now(),
+    });
   };
 
   const handleChangeOdometerLayout = (next: OdometerLayoutConfig) => {
@@ -322,6 +508,11 @@ export default function App() {
     } catch {
       // Ignore storage quota errors
     }
+    scheduleCloudSettingsPush({
+      ...latestSettingsRef.current,
+      odometerLayout: normalized,
+      clientUpdatedAtMs: Date.now(),
+    });
   };
 
   const handleToggleBatterySaver = (enabled: boolean) => {
@@ -331,15 +522,275 @@ export default function App() {
     } catch {
       // Ignore storage quota errors
     }
+    scheduleCloudSettingsPush({
+      ...latestSettingsRef.current,
+      batterySaverMode: enabled,
+      clientUpdatedAtMs: Date.now(),
+    });
+  };
+
+  const handleChangeRiderPrefs = (next: RiderPreferences) => {
+    setRiderPrefs(next);
+    saveRiderPrefs(next);
+    scheduleCloudSettingsPush({
+      ...latestSettingsRef.current,
+      riderPrefs: next,
+      clientUpdatedAtMs: Date.now(),
+    });
+  };
+
+  const handleChangeTrackColorMode = (mode: TrackColorMode) => {
+    handleChangeRiderPrefs({ ...riderPrefs, trackColorMode: mode });
+  };
+
+  const handleUpdateGoals = (weeklyGoalKm: number, monthlyGoalKm: number) => {
+    handleChangeRiderPrefs({ ...riderPrefs, weeklyGoalKm, monthlyGoalKm });
+    showToast('Metas de kilómetros actualizadas y sincronizadas.');
+  };
+
+  const handleChangeBikeGarage = (next: BikeGarageConfig) => {
+    setBikeGarage(next);
+    saveBikeGarage(next);
+    scheduleCloudSettingsPush({
+      ...latestSettingsRef.current,
+      bikeGarage: next,
+      clientUpdatedAtMs: Date.now(),
+    });
+  };
+
+  const handleSelectActiveBike = (bikeId: string) => {
+    const bikes = getNormalizedBikes(bikeGarage);
+    const nextGarage = syncGarageWithBikes(bikes, bikeId);
+    handleChangeBikeGarage(nextGarage);
+    showToast(`Bici activa: ${nextGarage.bikeName}`);
+  };
+
+  const handleSaveCustomMarker = async (draft: Omit<CustomMapMarker, 'ownerId' | 'synced'>) => {
+    const localMarker: CustomMapMarker = {
+      ...draft,
+      ownerId: user?.uid || 'local',
+      synced: false,
+    };
+    await saveCustomMarkerLocal(localMarker);
+    await refreshLocalCustomMarkers();
+
+    if (user && isOnline && !offlineOnlyMode) {
+      try {
+        await syncCustomMarkerToCloud(user, localMarker);
+        await refreshLocalCustomMarkers();
+        showToast(`Marcador "${localMarker.name}" guardado y respaldado en Google.`);
+        return;
+      } catch {
+        // Remains saved locally
+      }
+    }
+    showToast(`Marcador "${localMarker.name}" guardado en tu mapa.`);
+  };
+
+  const handleDeleteCustomMarker = async (markerId: string) => {
+    await deleteCustomMarkerLocal(markerId);
+    await refreshLocalCustomMarkers();
+    if (user && isOnline && !offlineOnlyMode) {
+      try {
+        await deleteCustomMarkerFromCloud(user, markerId);
+      } catch {
+        // Ignore if local-only
+      }
+    }
+    showToast('Marcador eliminado del mapa.');
+  };
+
+  const handleUpdateRideDetails = async (
+    rideId: string,
+    updates: {
+      title: string;
+      region: string;
+      terrainTag?: RideTerrainTag;
+      notes?: string;
+      bikeId?: string;
+      bikeName?: string;
+    }
+  ) => {
+    const target = rides.find((r) => r.id === rideId);
+    if (!target) return;
+    const updated: Ride = {
+      ...target,
+      title: updates.title,
+      region: updates.region,
+      terrainTag: updates.terrainTag,
+      notes: updates.notes,
+      bikeId: updates.bikeId,
+      bikeName: updates.bikeName,
+      synced: false,
+    };
+    await saveRideLocal(updated);
+    await refreshLocalRides();
+
+    if (user && isOnline && !offlineOnlyMode) {
+      try {
+        await updateRideMetadataInCloud(user, rideId, updates);
+        await saveRideLocal({ ...updated, synced: true });
+        await refreshLocalRides();
+        showToast('Detalles del recorrido actualizados y sincronizados.');
+        return;
+      } catch {
+        // Local update saved; full sync will retry
+      }
+    }
+    showToast('Detalles del recorrido actualizados.');
+  };
+
+  const handleImportGpxGuideFile = async (file: File) => {
+    try {
+      const xml = await file.text();
+      const parsed = parseGpxToGuideRoute(xml, file.name);
+      setGuideRoute(parsed);
+      saveActiveGuideRoute(parsed);
+      showToast(`Ruta guía cargada: ${parsed.name} (${(parsed.totalDistanceMeters / 1000).toFixed(1)} km)`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'No se pudo cargar el archivo GPX.');
+    }
+  };
+
+  const handleFollowRideAsGuide = (ride: Ride) => {
+    const route = createGuideRouteFromRide(ride);
+    setGuideRoute(route);
+    saveActiveGuideRoute(route);
+    setActiveTab('odometer');
+    showToast(`Modo guía activo: siguiendo "${ride.title}"`);
+  };
+
+  const handleClearGuideRoute = () => {
+    setGuideRoute(null);
+    saveActiveGuideRoute(null);
+    showToast('Ruta guía quitada del mapa.');
+  };
+
+  const handleOpenRoutePlanner = () => {
+    setAutoStartPlannerTrigger((t) => t + 1);
+    setActiveTab('map');
+  };
+
+  const handleSavePlannedRoute = async (
+    draft: Omit<PlannedRoute, 'ownerId' | 'synced'>,
+    followNow: boolean
+  ) => {
+    const localPlan: PlannedRoute = {
+      ...draft,
+      ownerId: user?.uid || 'local',
+      synced: false,
+    };
+    await savePlannedRouteLocal(localPlan);
+    await refreshLocalPlannedRoutes();
+
+    let syncedCloud = false;
+    if (user && isOnline && !offlineOnlyMode) {
+      try {
+        await syncPlannedRouteToCloud(user, localPlan);
+        await refreshLocalPlannedRoutes();
+        syncedCloud = true;
+      } catch {
+        // Saved locally; will sync automatically on next online session
+      }
+    }
+
+    if (followNow) {
+      const guide = plannedRouteToGuideRoute(localPlan);
+      setGuideRoute(guide);
+      saveActiveGuideRoute(guide);
+      setActiveTab('odometer');
+      showToast(
+        syncedCloud
+          ? `Ruta "${localPlan.name}" guardada en Google y lista para seguir con GPS.`
+          : `Ruta "${localPlan.name}" guardada y lista para seguir con GPS.`
+      );
+    } else {
+      showToast(
+        syncedCloud
+          ? `Ruta "${localPlan.name}" guardada y respaldada en tu cuenta de Google.`
+          : `Ruta "${localPlan.name}" guardada en tu dispositivo.`
+      );
+    }
+  };
+
+  const handleDeletePlannedRoute = async (routeId: string) => {
+    await deletePlannedRouteLocal(routeId);
+    await refreshLocalPlannedRoutes();
+    if (guideRoute?.id === `guide_plan_${routeId}`) {
+      setGuideRoute(null);
+      saveActiveGuideRoute(null);
+    }
+    if (user && isOnline && !offlineOnlyMode) {
+      try {
+        await deletePlannedRouteFromCloud(user, routeId);
+      } catch {
+        // Ignore if route was local-only
+      }
+    }
+    showToast('Ruta planificada eliminada.');
+  };
+
+  const handleFollowPlannedRoute = (route: PlannedRoute) => {
+    const guide = plannedRouteToGuideRoute(route);
+    setGuideRoute(guide);
+    saveActiveGuideRoute(guide);
+    setActiveTab('odometer');
+    showToast(`Guía GPS activa: siguiendo "${route.name}"`);
+  };
+
+  const handleReturnToStart = async () => {
+    if (tracker.gps.lat === null || tracker.gps.lng === null) {
+      showToast('Esperando señal GPS para calcular el regreso al inicio.');
+      return;
+    }
+    try {
+      const { guide, usedTrackRetrace } = await buildReturnToStartGuide(
+        tracker.gps.lat,
+        tracker.gps.lng,
+        tracker.trackPoints,
+        offlineOnlyMode
+      );
+      setGuideRoute(guide);
+      saveActiveGuideRoute(guide);
+      const kmStr = (guide.totalDistanceMeters / 1000).toFixed(1);
+      showToast(
+        usedTrackRetrace
+          ? `Regreso seguro activo (${kmStr} km siguiendo tu camino de vuelta).`
+          : `Ruta de regreso al inicio lista (${kmStr} km).`
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'No se pudo calcular la ruta de regreso.');
+    }
   };
 
   const totalHistoryDistanceMeters = rides.reduce((sum, r) => sum + (r.distanceMeters || 0), 0);
+  const overdueMaintenanceCount = getAllBikesOverdueCount(
+    bikeGarage,
+    rides,
+    tracker.distanceMeters,
+    odometerLayout.baseTotalKm || 0
+  );
 
-  const handleSaveFinishedRide = async (title: string, region: string) => {
+  const handleSaveFinishedRide = async (
+    title: string,
+    region: string,
+    openRecapVideo = false,
+    extraMeta?: {
+      terrainTag?: RideTerrainTag;
+      notes?: string;
+      bikeId?: string;
+      bikeName?: string;
+    }
+  ) => {
     const weatherSummary = weather
       ? `${weather.conditionLabel}, ${Math.round(weather.temperatureC)}°C, viento ${Math.round(weather.windKmh)} km/h`
       : '';
-    const { ride, photos } = await tracker.finishAndSaveRide(title, region, weatherSummary);
+    const { ride, photos } = await tracker.finishAndSaveRide(
+      title,
+      region,
+      weatherSummary,
+      extraMeta
+    );
     await refreshLocalRides();
 
     let savedInDrive = false;
@@ -374,6 +825,9 @@ export default function App() {
       }
     } else {
       showToast('Recorrido guardado offline en tu dispositivo.');
+    }
+    if (openRecapVideo) {
+      setAutoOpenRecapRideId(ride.id);
     }
     setActiveTab('history');
   };
@@ -460,6 +914,11 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => void handleChangeTheme('auto')}
+                title={
+                  solarWindow
+                    ? `Automático solar: atardecer ${solarWindow.sunsetLabel} · amanecer ${solarWindow.sunriseLabel}`
+                    : 'Automático según atardecer/amanecer solar'
+                }
                 className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
                   preference === 'auto'
                     ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
@@ -535,6 +994,20 @@ export default function App() {
             minAltitudeM={tracker.minAltitudeM}
             maxAltitudeM={tracker.maxAltitudeM}
             currentGradePct={tracker.currentGradePct}
+            guideRoute={guideRoute}
+            guideStatus={tracker.guideStatus}
+            activeReminder={tracker.activeReminder}
+            onDismissReminder={tracker.dismissReminder}
+            onImportGpxFile={handleImportGpxGuideFile}
+            onClearGuideRoute={handleClearGuideRoute}
+            onOpenRoutePlanner={handleOpenRoutePlanner}
+            onReturnToStart={handleReturnToStart}
+            riderPrefs={riderPrefs}
+            bikeGarage={bikeGarage}
+            onSelectActiveBike={handleSelectActiveBike}
+            customMarkers={customMarkers}
+            onChangeTrackColorMode={handleChangeTrackColorMode}
+            overdueMaintenanceCount={overdueMaintenanceCount}
             autoPauseEnabled={tracker.autoPauseEnabled}
             onToggleAutoPause={tracker.setAutoPauseEnabled}
             wakeLockActive={tracker.wakeLockActive}
@@ -565,6 +1038,20 @@ export default function App() {
             gpsLng={tracker.gps.lng}
             gpsAccuracyM={tracker.gps.accuracyM}
             trackPoints={tracker.trackPoints}
+            trackColorMode={riderPrefs.trackColorMode}
+            onChangeTrackColorMode={handleChangeTrackColorMode}
+            guideRoute={guideRoute}
+            onImportGpxFile={handleImportGpxGuideFile}
+            onClearGuideRoute={handleClearGuideRoute}
+            plannedRoutes={plannedRoutes}
+            onSavePlannedRoute={handleSavePlannedRoute}
+            onDeletePlannedRoute={handleDeletePlannedRoute}
+            onFollowPlannedRoute={handleFollowPlannedRoute}
+            customMarkers={customMarkers}
+            onSaveCustomMarker={handleSaveCustomMarker}
+            onDeleteCustomMarker={handleDeleteCustomMarker}
+            onNotify={showToast}
+            autoStartPlannerTrigger={autoStartPlannerTrigger}
             savedRides={rides}
             photos={tracker.photos}
             offlineOnlyMode={offlineOnlyMode}
@@ -591,7 +1078,15 @@ export default function App() {
             onRidesPhotosSynced={handleRidesPhotosSynced}
             isDark={isDark}
             layerStyle={layerStyle}
+            riderPrefs={riderPrefs}
+            bikeGarage={bikeGarage}
+            onUpdateRideDetails={handleUpdateRideDetails}
+            onChangeTrackColorMode={handleChangeTrackColorMode}
+            onUpdateGoals={handleUpdateGoals}
+            onFollowRideAsGuide={handleFollowRideAsGuide}
             onSelectPhoto={setSelectedPhoto}
+            autoOpenRecapRideId={autoOpenRecapRideId}
+            onClearAutoOpenRecap={() => setAutoOpenRecapRideId(null)}
           />
         )}
 
@@ -612,8 +1107,15 @@ export default function App() {
             odometerLayout={odometerLayout}
             onChangeOdometerLayout={handleChangeOdometerLayout}
             totalHistoryDistanceMeters={totalHistoryDistanceMeters}
+            activeRideDistanceMeters={tracker.distanceMeters}
+            rides={rides}
+            riderPrefs={riderPrefs}
+            onChangeRiderPrefs={handleChangeRiderPrefs}
+            bikeGarage={bikeGarage}
+            onChangeBikeGarage={handleChangeBikeGarage}
             themePreference={preference}
             isDark={isDark}
+            solarWindow={solarWindow}
             onChangeThemePreference={(next) => void handleChangeTheme(next)}
             autoPauseEnabled={tracker.autoPauseEnabled}
             onToggleAutoPause={tracker.setAutoPauseEnabled}

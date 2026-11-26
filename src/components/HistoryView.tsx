@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BarChart3,
+  Bike,
   Camera,
   CheckCircle2,
   Clock,
@@ -7,12 +9,22 @@ import {
   CloudDownload,
   CloudOff,
   Download,
+  Edit3,
+  FileText,
+  Film,
+  Flame,
   FolderCheck,
   HardDriveUpload,
+  List,
   MapPin,
+  Navigation,
   Play,
+  Save,
   Search,
+  Sparkles,
+  Tag,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   backupRideToDrive,
@@ -27,6 +39,7 @@ import { extractPhotoExif } from '../services/exifParser';
 import {
   buildGPX,
   buildKML,
+  estimateCyclingCalories,
   formatBytes,
   formatDistanceKm,
   formatDuration,
@@ -35,11 +48,24 @@ import {
 import { compressPhotoToDataUrl } from '../services/imageUtils';
 import { getPhotosForRideLocal, savePhotoLocal, saveRideLocal, saveVideoBlobLocal } from '../services/offlineDb';
 import { matchPhotoToAllRidesByTime, matchPhotoToSingleRide } from '../services/photoMatcher';
+import { getNormalizedBikes, RIDE_TERRAIN_OPTIONS } from '../services/riderPrefs';
 import { extractVideoMetadata, formatVideoDuration } from '../services/videoUtils';
-import type { MapLayerStyle, Ride, RidePhoto, TrackPoint } from '../types/ride';
+import type {
+  BikeGarageConfig,
+  MapLayerStyle,
+  Ride,
+  RidePhoto,
+  RiderPreferences,
+  RideTerrainTag,
+  TrackColorMode,
+  TrackPoint,
+} from '../types/ride';
 import { AltitudeChart } from './AltitudeChart';
 import { DriveConfirmModal, type DriveConfirmState } from './DriveConfirmModal';
 import { GoogleSignInButton } from './GoogleSignInButton';
+import { RideRecapVideoModal } from './RideRecapVideoModal';
+import { RideShareCardModal } from './RideShareCardModal';
+import { StatsRecordsPanel } from './StatsRecordsPanel';
 import { VectorOfflineMap } from './VectorOfflineMap';
 
 interface HistoryViewProps {
@@ -61,7 +87,25 @@ interface HistoryViewProps {
   ) => Promise<void>;
   isDark: boolean;
   layerStyle: MapLayerStyle;
+  riderPrefs: RiderPreferences;
+  bikeGarage: BikeGarageConfig;
+  onUpdateRideDetails: (
+    rideId: string,
+    updates: {
+      title: string;
+      region: string;
+      terrainTag?: RideTerrainTag;
+      notes?: string;
+      bikeId?: string;
+      bikeName?: string;
+    }
+  ) => Promise<void>;
+  onChangeTrackColorMode: (mode: TrackColorMode) => void;
+  onUpdateGoals?: (weeklyGoalKm: number, monthlyGoalKm: number) => void;
+  onFollowRideAsGuide: (ride: Ride) => void;
   onSelectPhoto: (photo: RidePhoto) => void;
+  autoOpenRecapRideId?: string | null;
+  onClearAutoOpenRecap?: () => void;
 }
 
 export const HistoryView: React.FC<HistoryViewProps> = ({
@@ -79,13 +123,36 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   onRidesPhotosSynced,
   isDark,
   layerStyle,
+  riderPrefs,
+  bikeGarage,
+  onUpdateRideDetails,
+  onChangeTrackColorMode,
+  onUpdateGoals,
+  onFollowRideAsGuide,
   onSelectPhoto,
+  autoOpenRecapRideId,
+  onClearAutoOpenRecap,
 }) => {
+  const [activeSubView, setActiveSubView] = useState<'rides' | 'stats'>('rides');
   const [search, setSearch] = useState('');
+  const [terrainFilter, setTerrainFilter] = useState<'all' | RideTerrainTag>('all');
+  const [bikeFilter, setBikeFilter] = useState<string>('all');
   const [selectedRideId, setSelectedRideId] = useState<string | null>(rides[0]?.id ?? null);
   const [ridePhotos, setRidePhotos] = useState<RidePhoto[]>([]);
   const [hoverPoint, setHoverPoint] = useState<TrackPoint | null>(null);
   const [fitTrigger, setFitTrigger] = useState(0);
+  const [showRecapModal, setShowRecapModal] = useState(false);
+  const [showShareCardModal, setShowShareCardModal] = useState(false);
+
+  // Inline Ride Metadata Editor (#4 & #6)
+  const [editingRide, setEditingRide] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editRegion, setEditRegion] = useState('');
+  const [editTerrain, setEditTerrain] = useState<RideTerrainTag | ''>('');
+  const [editNotes, setEditNotes] = useState('');
+  const [editBikeId, setEditBikeId] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+
   const addPhotoInputRef = useRef<HTMLInputElement | null>(null);
   const batchTimePhotoInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -97,19 +164,55 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const [confirmState, setConfirmState] = useState<DriveConfirmState | null>(null);
   const pendingConfirmActionRef = useRef<(() => Promise<void>) | null>(null);
 
-  const filteredRides = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return rides.filter(
-      (r) => !q || r.title.toLowerCase().includes(q) || r.region.toLowerCase().includes(q)
-    );
-  }, [rides, search]);
-
-  const selectedRide = useMemo(
-    () => rides.find((r) => r.id === selectedRideId) || filteredRides[0] || null,
-    [filteredRides, rides, selectedRideId]
+  const garageBikes = useMemo(() => getNormalizedBikes(bikeGarage), [bikeGarage]);
+  const terrainLabelMap = useMemo(
+    () =>
+      Object.fromEntries(RIDE_TERRAIN_OPTIONS.map((o) => [o.id, o.label])) as Record<
+        RideTerrainTag,
+        string
+      >,
+    []
   );
 
   useEffect(() => {
+    if (!autoOpenRecapRideId) return;
+    const found = rides.find((r) => r.id === autoOpenRecapRideId);
+    if (found) {
+      setSelectedRideId(found.id);
+      void getPhotosForRideLocal(found.id).then((loaded) => {
+        setRidePhotos(loaded);
+        setShowRecapModal(true);
+        onClearAutoOpenRecap?.();
+      });
+    }
+  }, [autoOpenRecapRideId, onClearAutoOpenRecap, rides]);
+
+  const filteredRides = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const defaultBikeId = garageBikes[0]?.id;
+    return rides.filter((r) => {
+      if (terrainFilter !== 'all' && r.terrainTag !== terrainFilter) return false;
+      if (bikeFilter !== 'all') {
+        const effectiveBikeId = r.bikeId || defaultBikeId;
+        if (effectiveBikeId !== bikeFilter) return false;
+      }
+      if (!q) return true;
+      return (
+        r.title.toLowerCase().includes(q) ||
+        r.region.toLowerCase().includes(q) ||
+        (r.notes || '').toLowerCase().includes(q) ||
+        (r.bikeName || '').toLowerCase().includes(q)
+      );
+    });
+  }, [bikeFilter, garageBikes, rides, search, terrainFilter]);
+
+  const selectedRide = useMemo(
+    () => filteredRides.find((r) => r.id === selectedRideId) || filteredRides[0] || null,
+    [filteredRides, selectedRideId]
+  );
+
+  useEffect(() => {
+    setEditingRide(false);
     if (!selectedRide) {
       setRidePhotos([]);
       return;
@@ -117,6 +220,36 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     setFitTrigger((n) => n + 1);
     void getPhotosForRideLocal(selectedRide.id).then(setRidePhotos);
   }, [selectedRide?.id]);
+
+  const handleStartEditRide = () => {
+    if (!selectedRide) return;
+    setEditTitle(selectedRide.title);
+    setEditRegion(selectedRide.region);
+    setEditTerrain(selectedRide.terrainTag || '');
+    setEditNotes(selectedRide.notes || '');
+    setEditBikeId(selectedRide.bikeId || garageBikes[0]?.id || '');
+    setEditingRide(true);
+  };
+
+  const handleSaveEditRide = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedRide || savingEdit) return;
+    setSavingEdit(true);
+    try {
+      const matchedBike = garageBikes.find((b) => b.id === editBikeId);
+      await onUpdateRideDetails(selectedRide.id, {
+        title: (editTitle.trim() || selectedRide.title).slice(0, 120),
+        region: (editRegion.trim() || selectedRide.region).slice(0, 80),
+        terrainTag: editTerrain || undefined,
+        notes: editNotes.trim().slice(0, 500),
+        bikeId: matchedBike?.id,
+        bikeName: matchedBike?.name,
+      });
+      setEditingRide(false);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
 
   useEffect(() => {
     if (!driveToken || offlineOnlyMode) {
@@ -582,63 +715,176 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const pendingSyncCount = rides.filter((r) => !r.synced).length;
   const driveBackedCount = rides.filter((r) => !!r.driveFolderId).length;
 
+  const selectedRideCalories = selectedRide
+    ? estimateCyclingCalories(
+        selectedRide.distanceMeters,
+        selectedRide.movingSeconds,
+        selectedRide.elevationGainM,
+        riderPrefs.riderWeightKg,
+        riderPrefs.bikeWeightKg
+      )
+    : 0;
+
   return (
     <div className="space-y-5">
-      {/* Top Bar */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="relative flex-1 min-w-[220px] max-w-md">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar por ruta o provincia..."
-            className="w-full min-h-[42px] pl-9 pr-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-900 dark:text-white"
-          />
+      {/* Sub-view Segmented Toggle: Recorridos | Estadísticas y Récords */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex items-center rounded-2xl bg-slate-200/80 dark:bg-slate-800 p-1">
+          <button
+            type="button"
+            onClick={() => setActiveSubView('rides')}
+            className={`min-h-[40px] px-4 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-colors whitespace-nowrap ${
+              activeSubView === 'rides'
+                ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            <List className="w-4 h-4" />
+            Recorridos ({rides.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSubView('stats')}
+            className={`min-h-[40px] px-4 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-colors whitespace-nowrap ${
+              activeSubView === 'stats'
+                ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            <BarChart3 className="w-4 h-4 text-sky-500" />
+            Estadísticas y Récords
+          </button>
         </div>
+      </div>
 
-        <input
-          ref={batchTimePhotoInputRef}
-          type="file"
-          accept="image/*,video/*"
-          multiple
-          className="hidden"
-          onChange={(e) => {
-            if (e.target.files && e.target.files.length > 0) {
-              void handleBatchSyncGalleryPhotosByTime(e.target.files);
-            }
-            e.target.value = '';
+      {activeSubView === 'stats' ? (
+        <StatsRecordsPanel
+          rides={rides}
+          riderWeightKg={riderPrefs.riderWeightKg}
+          bikeWeightKg={riderPrefs.bikeWeightKg}
+          weeklyGoalKm={riderPrefs.weeklyGoalKm}
+          monthlyGoalKm={riderPrefs.monthlyGoalKm}
+          onUpdateGoals={onUpdateGoals}
+          onJumpToRide={(rideId) => {
+            setSelectedRideId(rideId);
+            setActiveSubView('rides');
           }}
         />
+      ) : (
+        <>
+      {/* Top Bar + Terrain & Bike Filters (#4 & #6) */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="relative flex-1 min-w-[220px] max-w-md">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Buscar por ruta, provincia, bici o notas..."
+              className="w-full min-h-[42px] pl-9 pr-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-900 dark:text-white"
+            />
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          {rides.length > 0 && (
-            <button
-              type="button"
-              onClick={() => batchTimePhotoInputRef.current?.click()}
-              disabled={timeSyncBusy}
-              title="Elegí fotos y videos grabados con tu celular y los ubicamos automáticamente en el mapa según fecha y hora"
-              className="min-h-[42px] px-3.5 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold inline-flex items-center gap-2 disabled:opacity-50 whitespace-nowrap"
-            >
-              <Clock className="w-4 h-4" />
-              {timeSyncBusy && timeSyncStatus ? timeSyncStatus : 'Sincronizar fotos y videos por hora'}
-            </button>
-          )}
-          {isSignedIn && pendingSyncCount > 0 && (
-            <button
-              type="button"
-              onClick={onSyncAll}
-              disabled={isSyncing}
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold inline-flex items-center gap-2"
-            >
-              <Cloud className="w-4 h-4" />
-              Sincronizar ({pendingSyncCount})
-            </button>
-          )}
-          <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-            {rides.length} recorridos guardados
-          </span>
+          <input
+            ref={batchTimePhotoInputRef}
+            type="file"
+            accept="image/*,video/*"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files && e.target.files.length > 0) {
+                void handleBatchSyncGalleryPhotosByTime(e.target.files);
+              }
+              e.target.value = '';
+            }}
+          />
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {rides.length > 0 && (
+              <button
+                type="button"
+                onClick={() => batchTimePhotoInputRef.current?.click()}
+                disabled={timeSyncBusy}
+                title="Elegí fotos y videos grabados con tu celular y los ubicamos automáticamente en el mapa según fecha y hora"
+                className="min-h-[42px] px-3.5 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold inline-flex items-center gap-2 disabled:opacity-50 whitespace-nowrap"
+              >
+                <Clock className="w-4 h-4" />
+                {timeSyncBusy && timeSyncStatus ? timeSyncStatus : 'Sincronizar fotos y videos por hora'}
+              </button>
+            )}
+            {isSignedIn && pendingSyncCount > 0 && (
+              <button
+                type="button"
+                onClick={onSyncAll}
+                disabled={isSyncing}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold inline-flex items-center gap-2"
+              >
+                <Cloud className="w-4 h-4" />
+                Sincronizar ({pendingSyncCount})
+              </button>
+            )}
+            <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+              {filteredRides.length}/{rides.length} recorridos
+            </span>
+          </div>
         </div>
+
+        {/* Terrain & Bike Filter Row */}
+        {rides.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 inline-flex items-center gap-1 mr-1">
+                <Tag className="w-3.5 h-3.5" />
+                Terreno:
+              </span>
+              <button
+                type="button"
+                onClick={() => setTerrainFilter('all')}
+                className={`min-h-[30px] px-2.5 rounded-lg text-xs font-semibold transition-colors ${
+                  terrainFilter === 'all'
+                    ? 'bg-sky-600 text-white'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                }`}
+              >
+                Todas
+              </button>
+              {RIDE_TERRAIN_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setTerrainFilter(opt.id)}
+                  className={`min-h-[30px] px-2.5 rounded-lg text-xs font-semibold transition-colors ${
+                    terrainFilter === opt.id
+                      ? 'bg-sky-600 text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {garageBikes.length > 1 && (
+              <div className="flex items-center gap-1.5">
+                <Bike className="w-3.5 h-3.5 text-slate-400" />
+                <select
+                  value={bikeFilter}
+                  onChange={(e) => setBikeFilter(e.target.value)}
+                  aria-label="Filtrar por bicicleta"
+                  className="min-h-[32px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                >
+                  <option value="all">Todas las bicis</option>
+                  {garageBikes.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Google Drive 15 GB Backup Card */}
@@ -744,6 +990,20 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                     <span aria-hidden="true">·</span>
                     <span>{new Date(ride.startedAt).toLocaleDateString('es-AR')}</span>
                   </div>
+                  {(ride.terrainTag || ride.bikeName) && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                      {ride.terrainTag && (
+                        <span className="px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-semibold">
+                          {terrainLabelMap[ride.terrainTag] || ride.terrainTag}
+                        </span>
+                      )}
+                      {ride.bikeName && (
+                        <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-medium truncate max-w-[160px]">
+                          {ride.bikeName}
+                        </span>
+                      )}
+                    </div>
+                  )}
                   <div className="mt-2.5 flex items-center gap-3 text-xs font-mono tabular-nums font-semibold text-slate-800 dark:text-slate-200">
                     <span>{formatDistanceKm(ride.distanceMeters)} km</span>
                     <span aria-hidden="true">·</span>
@@ -754,6 +1014,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 </button>
               );
             })}
+            {filteredRides.length === 0 && (
+              <div className="rounded-2xl border border-dashed border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                No hay salidas que coincidan con los filtros elegidos.
+              </div>
+            )}
           </div>
 
           {/* Selected Ride Detail + GPX/KML + Google Drive Actions */}
@@ -773,10 +1038,64 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                       <span aria-hidden="true">·</span>
                       <span>{selectedRide.driveFolderId ? 'En Google Drive' : selectedRide.synced ? 'En la nube' : 'Solo local'}</span>
                     </div>
+                    {(selectedRide.terrainTag || selectedRide.bikeName) && (
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+                        {selectedRide.terrainTag && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold">
+                            <Tag className="w-3 h-3" />
+                            {terrainLabelMap[selectedRide.terrainTag] || selectedRide.terrainTag}
+                          </span>
+                        )}
+                        {selectedRide.bikeName && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold">
+                            <Bike className="w-3 h-3 text-sky-500" />
+                            {selectedRide.bikeName}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
 
-                  {/* Export GPX / KML / Drive & Delete */}
+                  {/* Recap 3D Video / Share Card / Edit / Follow Guide / Export GPX / KML / Drive & Delete */}
                   <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={editingRide ? () => setEditingRide(false) : handleStartEditRide}
+                      className={`min-h-[40px] px-3 py-2 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap ${
+                        editingRide
+                          ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      {editingRide ? 'Cerrar edición' : 'Editar detalles'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowRecapModal(true)}
+                      className="min-h-[40px] px-3.5 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shadow-xs"
+                    >
+                      <Film className="w-3.5 h-3.5" />
+                      Video 3D
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowShareCardModal(true)}
+                      className="min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-orange-400 dark:text-orange-600" />
+                      Tarjeta HD
+                    </button>
+                    {selectedRide.trackPoints.length >= 2 && (
+                      <button
+                        type="button"
+                        onClick={() => onFollowRideAsGuide(selectedRide)}
+                        className="min-h-[40px] px-3.5 py-2 rounded-xl border border-violet-500/50 bg-violet-50 dark:bg-violet-950/30 text-violet-700 dark:text-violet-300 hover:bg-violet-100 dark:hover:bg-violet-950/50 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+                      >
+                        <Navigation className="w-3.5 h-3.5" />
+                        Seguir ruta
+                      </button>
+                    )}
                     {driveToken && (
                       <button
                         type="button"
@@ -828,7 +1147,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 </div>
 
                 {/* Summary Metrics */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800 font-mono tabular-nums">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800 font-mono tabular-nums">
                   <div>
                     <p className="text-[11px] font-sans text-slate-500">Distancia total</p>
                     <p className="text-lg font-bold text-slate-900 dark:text-white">
@@ -836,13 +1155,13 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                     </p>
                   </div>
                   <div>
-                    <p className="text-[11px] font-sans text-slate-500">Tiempo mov. / Promedio</p>
+                    <p className="text-[11px] font-sans text-slate-500">Tiempo mov. / Prom.</p>
                     <p className="text-lg font-bold text-slate-900 dark:text-white">
-                      {formatDuration(selectedRide.movingSeconds)} · {selectedRide.avgSpeedKmh.toFixed(1)} km/h
+                      {formatDuration(selectedRide.movingSeconds)} · {selectedRide.avgSpeedKmh.toFixed(1)}
                     </p>
                     {selectedRide.elapsedSeconds > selectedRide.movingSeconds + 5 && (
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Total con paradas: {formatDuration(selectedRide.elapsedSeconds)}
+                        Total: {formatDuration(selectedRide.elapsedSeconds)}
                       </p>
                     )}
                   </div>
@@ -858,11 +1177,166 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                       {selectedRide.minAltitudeM} / {selectedRide.maxAltitudeM} m
                     </p>
                   </div>
+                  <div>
+                    <p className="text-[11px] font-sans text-slate-500 inline-flex items-center gap-1">
+                      <Flame className="w-3 h-3 text-amber-500" />
+                      Calorías est.
+                    </p>
+                    <p className="text-lg font-bold text-amber-600 dark:text-amber-400">
+                      {selectedRideCalories} kcal
+                    </p>
+                  </div>
                 </div>
+
+                {/* Inline Ride Metadata Editor (#4 & #6) */}
+                {editingRide && (
+                  <form
+                    onSubmit={(e) => void handleSaveEditRide(e)}
+                    className="rounded-xl border border-sky-500/40 bg-sky-50/40 dark:bg-sky-950/20 p-4 space-y-3"
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                          Título de la salida
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={120}
+                          value={editTitle}
+                          onChange={(e) => setEditTitle(e.target.value)}
+                          className="w-full min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                          Región / Provincia
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={80}
+                          value={editRegion}
+                          onChange={(e) => setEditRegion(e.target.value)}
+                          className="w-full min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                          Terreno
+                        </label>
+                        <div className="flex flex-wrap gap-1.5">
+                          {RIDE_TERRAIN_OPTIONS.map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setEditTerrain(editTerrain === opt.id ? '' : opt.id)}
+                              className={`min-h-[32px] px-2.5 rounded-lg border text-xs font-semibold ${
+                                editTerrain === opt.id
+                                  ? 'border-emerald-500 bg-emerald-600 text-white'
+                                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                          Bicicleta usada
+                        </label>
+                        <select
+                          value={editBikeId}
+                          onChange={(e) => setEditBikeId(e.target.value)}
+                          className="w-full min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
+                        >
+                          {garageBikes.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                        Notas de la salida (opcional, máx. 500 caracteres)
+                      </label>
+                      <textarea
+                        rows={2}
+                        maxLength={500}
+                        value={editNotes}
+                        onChange={(e) => setEditNotes(e.target.value)}
+                        placeholder="Ej. Mucho viento en contra al regreso, pinchadura en km 18, muy buenas sensaciones..."
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingRide(false)}
+                        className="min-h-[36px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 inline-flex items-center gap-1"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        Cancelar
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={savingEdit}
+                        className="min-h-[36px] px-4 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-40"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        {savingEdit ? 'Guardando...' : 'Guardar cambios'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {/* Ride Notes Display (#4) */}
+                {!editingRide && selectedRide.notes && selectedRide.notes.trim().length > 0 && (
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40 px-3.5 py-2.5 flex items-start gap-2">
+                    <FileText className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
+                    <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-line">
+                      {selectedRide.notes}
+                    </p>
+                  </div>
+                )}
               </div>
 
-              {/* Route Map */}
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2">
+              {/* Route Map with Speed / Grade Color Selector */}
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2 space-y-2">
+                <div className="px-2 pt-1 flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    Mapa del recorrido
+                  </span>
+                  <div className="inline-flex items-center rounded-xl bg-slate-100 dark:bg-slate-800 p-0.5">
+                    {(
+                      [
+                        { id: 'solid', label: 'Normal' },
+                        { id: 'speed', label: 'Por velocidad' },
+                        { id: 'grade', label: 'Por pendiente' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onChangeTrackColorMode(opt.id)}
+                        className={`min-h-[30px] px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                          riderPrefs.trackColorMode === opt.id
+                            ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <VectorOfflineMap
                   layerStyle={layerStyle}
                   offlineOnly={offlineOnlyMode}
@@ -871,6 +1345,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                   gpsLng={null}
                   gpsAccuracyM={null}
                   trackPoints={selectedRide.trackPoints}
+                  trackColorMode={riderPrefs.trackColorMode}
                   photos={ridePhotos}
                   highlightPoint={hoverPoint}
                   fitBoundsTrigger={fitTrigger}
@@ -991,6 +1466,35 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           if (action) void action();
         }}
       />
+
+      {/* Relive-style 3D Route Recap Video Studio */}
+      {showRecapModal && selectedRide && (
+        <RideRecapVideoModal
+          ride={selectedRide}
+          photos={ridePhotos}
+          offlineOnlyMode={offlineOnlyMode}
+          driveToken={driveToken}
+          riderWeightKg={riderPrefs.riderWeightKg}
+          bikeWeightKg={riderPrefs.bikeWeightKg}
+          initialTrackColorMode={riderPrefs.trackColorMode}
+          onNotify={onNotify}
+          onClose={() => setShowRecapModal(false)}
+        />
+      )}
+
+      {/* HD PNG Social Share Card Modal */}
+      {showShareCardModal && selectedRide && (
+        <RideShareCardModal
+          ride={selectedRide}
+          photos={ridePhotos}
+          riderWeightKg={riderPrefs.riderWeightKg}
+          bikeWeightKg={riderPrefs.bikeWeightKg}
+          onNotify={onNotify}
+          onClose={() => setShowShareCardModal(false)}
+        />
+      )}
+        </>
+      )}
     </div>
   );
 };
