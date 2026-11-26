@@ -573,39 +573,15 @@ export async function shareOrDownloadPlannedRouteGpx(route: PlannedRoute): Promi
     .slice(0, 40) || 'ruta_maxbike';
   const fileName = `${slug}.gpx`;
   const blob = new Blob([gpxXml], { type: 'application/gpx+xml' });
-  const file = new File([blob], fileName, { type: 'application/gpx+xml' });
-
-  const nav = navigator as Navigator & {
-    canShare?: (data: ShareData) => boolean;
-  };
   const distKm = (route.totalDistanceMeters / 1000).toFixed(1);
   const gainText = route.elevationGainM ? ` · +${route.elevationGainM} m` : '';
 
-  if (typeof nav.share === 'function' && (!nav.canShare || nav.canShare({ files: [file] }))) {
-    try {
-      await nav.share({
-        title: `Ruta MaxBike: ${route.name}`,
-        text: `Te comparto esta ruta en bici: ${route.name} (${distKm} km${gainText}). Abrila en MaxBike → Mapa → Mis rutas planificadas → Importar GPX.`,
-        files: [file],
-      });
-      return 'shared';
-    } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') {
-        return 'shared';
-      }
-      // Fall through to browser download
-    }
-  }
-
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-  return 'downloaded';
+  const { shareBlobOrSave } = await import('./nativeMediaExport');
+  const res = await shareBlobOrSave(blob, fileName, 'application/gpx+xml', {
+    title: `Ruta MaxBike: ${route.name}`,
+    text: `Te comparto esta ruta en bici: ${route.name} (${distKm} km${gainText}). Abrila en MaxBike → Mapa → Mis rutas planificadas → Importar GPX.`,
+  });
+  return res.action === 'shared' ? 'shared' : 'downloaded';
 }
 
 export function parseGpxToPlannedRouteDraft(

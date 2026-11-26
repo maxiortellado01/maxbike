@@ -30,7 +30,9 @@ import type {
 } from '../types/ride';
 import { downsampleTrack } from './geoMath';
 import {
+  getAllRidesLocal,
   getPhotosForRideLocal,
+  getRideLocal,
   saveCustomMarkerLocal,
   savePhotoLocal,
   savePlannedRouteLocal,
@@ -340,7 +342,14 @@ export async function syncRideToCloud(
       }
     }
 
-    const syncedRide: Ride = { ...ride, ownerId: uid, synced: true };
+    const existingLocal = await getRideLocal(ride.id);
+    const syncedRide: Ride = {
+      ...ride,
+      ownerId: uid,
+      synced: true,
+      driveFolderId: ride.driveFolderId ?? existingLocal?.driveFolderId,
+      driveSyncedAt: ride.driveSyncedAt ?? existingLocal?.driveSyncedAt,
+    };
     await saveRideLocal(syncedRide);
     return syncedRide;
   } catch (error) {
@@ -373,11 +382,21 @@ export async function pullCloudRidesToLocal(user: User): Promise<Ride[]> {
       where('ownerId', '==', uid)
     );
     const snap = await getDocs(q);
+    const existingLocalRides = await getAllRidesLocal();
+    const localDriveById = new Map(
+      existingLocalRides.map((r) => [
+        r.id,
+        { driveFolderId: r.driveFolderId, driveSyncedAt: r.driveSyncedAt },
+      ])
+    );
+
     const pulled: Ride[] = [];
     for (const docSnap of snap.docs) {
       const d = docSnap.data();
+      const rideId = String(d.id || docSnap.id);
+      const localDrive = localDriveById.get(rideId);
       const ride: Ride = {
-        id: String(d.id || docSnap.id),
+        id: rideId,
         ownerId: uid,
         title: String(d.title || 'Recorrido'),
         region: String(d.region || 'Argentina'),
@@ -404,6 +423,8 @@ export async function pullCloudRidesToLocal(user: User): Promise<Ride[]> {
         trackPoints: Array.isArray(d.trackPoints) ? (d.trackPoints as TrackPoint[]) : [],
         synced: true,
         createdAtMs: Number(d.startedAt || Date.now()),
+        driveFolderId: localDrive?.driveFolderId,
+        driveSyncedAt: localDrive?.driveSyncedAt,
       };
       await saveRideLocal(ride);
       pulled.push(ride);

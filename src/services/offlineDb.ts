@@ -163,6 +163,16 @@ export async function saveRideLocal(ride: Ride): Promise<void> {
   });
 }
 
+export async function getRideLocal(rideId: string): Promise<Ride | null> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('rides', 'readonly');
+    const req = tx.objectStore('rides').get(rideId);
+    req.onsuccess = () => resolve((req.result as Ride | undefined) || null);
+    req.onerror = () => reject(req.error);
+  });
+}
+
 export async function getAllRidesLocal(): Promise<Ride[]> {
   const db = await openDb();
   return new Promise((resolve, reject) => {

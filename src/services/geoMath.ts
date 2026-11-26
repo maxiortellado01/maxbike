@@ -1,4 +1,5 @@
 import type { Ride, RidePhoto, TrackPoint } from '../types/ride';
+import { saveBlobToDevice } from './nativeMediaExport';
 
 const EARTH_RADIUS_M = 6371000;
 
@@ -40,7 +41,10 @@ export function computeTrackStats(points: TrackPoint[]): {
   let elevationLossM = 0;
   let minAltitudeM = points[0].ele;
   let maxAltitudeM = points[0].ele;
-  let maxSpeedKmh = points[0].spd || 0;
+  let maxSpeedKmh =
+    (points[0].spd || 0) <= 85 && (typeof points[0].acc !== 'number' || points[0].acc <= 25)
+      ? points[0].spd || 0
+      : 0;
 
   let anchorEle = points[0].ele;
 
@@ -51,7 +55,11 @@ export function computeTrackStats(points: TrackPoint[]): {
 
     if (curr.ele < minAltitudeM) minAltitudeM = curr.ele;
     if (curr.ele > maxAltitudeM) maxAltitudeM = curr.ele;
-    if (curr.spd > maxSpeedKmh) maxSpeedKmh = curr.spd;
+    const reliablePoint = typeof curr.acc !== 'number' || curr.acc <= 25;
+    const consistentPoint = prev.spd >= 3 || curr.spd <= 45;
+    if (reliablePoint && consistentPoint && curr.spd <= 85 && curr.spd > maxSpeedKmh) {
+      maxSpeedKmh = curr.spd;
+    }
 
     // 2.0m hysteresis threshold to avoid GPS elevation micro-noise
     const diff = curr.ele - anchorEle;
@@ -213,14 +221,7 @@ ${photoPlacemarks}
 
 export function triggerFileDownload(filename: string, content: string, mimeType: string): void {
   const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  void saveBlobToDevice(blob, filename, mimeType);
 }
 
 /**

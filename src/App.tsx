@@ -794,11 +794,13 @@ export default function App() {
     );
     await refreshLocalRides();
 
+    let rideToSync = ride;
     let savedInDrive = false;
     if (driveToken && isOnline && !offlineOnlyMode) {
       try {
         const res = await backupRideToDrive(driveToken, ride, photos, { overwriteExisting: false });
-        await saveRideLocal({ ...ride, driveFolderId: res.folderId, driveSyncedAt: Date.now() });
+        rideToSync = { ...ride, driveFolderId: res.folderId, driveSyncedAt: Date.now() };
+        await saveRideLocal(rideToSync);
         savedInDrive = true;
       } catch {
         // Drive backup can still be retried manually from Historial
@@ -808,7 +810,7 @@ export default function App() {
     if (user && isOnline && !offlineOnlyMode) {
       setIsSyncing(true);
       try {
-        await syncRideToCloud(user, ride, photos, {
+        await syncRideToCloud(user, rideToSync, photos, {
           syncPhotos: Boolean(riderPrefs.syncPhotosToFirebase),
         });
         await refreshLocalRides();
@@ -861,7 +863,7 @@ export default function App() {
 
     for (const ride of updatedRides) {
       const photos = await getPhotosForRideLocal(ride.id);
-      const updated: Ride = { ...ride, photoCount: photos.length, synced: false };
+      let updated: Ride = { ...ride, photoCount: photos.length, synced: false };
       await saveRideLocal(updated);
 
       if (driveToken && isOnline && !offlineOnlyMode) {
@@ -870,7 +872,8 @@ export default function App() {
             overwriteExisting: false,
             rawFilesByPhotoId,
           });
-          await saveRideLocal({ ...updated, driveFolderId: res.folderId, driveSyncedAt: Date.now() });
+          updated = { ...updated, driveFolderId: res.folderId, driveSyncedAt: Date.now() };
+          await saveRideLocal(updated);
           syncedDrive++;
         } catch {
           // Retry available in Historial

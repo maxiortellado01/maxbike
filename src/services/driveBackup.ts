@@ -1,5 +1,5 @@
 import { clearDriveAccessToken } from '../firebase';
-import type { Ride, RidePhoto, TrackPoint } from '../types/ride';
+import type { Ride, RidePhoto, RideTerrainTag, TrackPoint } from '../types/ride';
 import { buildGPX } from './geoMath';
 import { compressPhotoToDataUrl } from './imageUtils';
 import { getVideoBlobLocal, savePhotoLocal } from './offlineDb';
@@ -513,6 +513,23 @@ export async function restoreRidesFromDrive(
       maxAltitudeM: Number(rawMeta.maxAltitudeM || 0),
       photoCount: Number(rawMeta.photoCount || folder.photoCount || 0),
       weatherSummary: rawMeta.weatherSummary || '',
+      terrainTag:
+        typeof rawMeta.terrainTag === 'string' &&
+        ['ruta', 'rural', 'mtb', 'urbano'].includes(rawMeta.terrainTag)
+          ? (rawMeta.terrainTag as RideTerrainTag)
+          : undefined,
+      notes:
+        typeof rawMeta.notes === 'string' && rawMeta.notes.trim().length > 0
+          ? rawMeta.notes.trim().slice(0, 500)
+          : undefined,
+      bikeId:
+        typeof rawMeta.bikeId === 'string' && rawMeta.bikeId.trim().length > 0
+          ? rawMeta.bikeId.trim().slice(0, 64)
+          : undefined,
+      bikeName:
+        typeof rawMeta.bikeName === 'string' && rawMeta.bikeName.trim().length > 0
+          ? rawMeta.bikeName.trim().slice(0, 50)
+          : undefined,
       trackPoints: Array.isArray(rawMeta.trackPoints) ? (rawMeta.trackPoints as TrackPoint[]) : [],
       synced: false,
       createdAtMs: Number(rawMeta.startedAt || Date.now()),

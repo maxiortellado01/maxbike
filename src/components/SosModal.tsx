@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import {
   AlertTriangle,
   Check,
@@ -10,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import type { LiveGpsState } from '../hooks/useRideTracker';
+import { canShareContent, shareTextNative } from '../services/nativeMediaExport';
 import type { RiderPreferences } from '../types/ride';
 
 interface SosModalProps {
@@ -64,19 +66,15 @@ export const SosModal: React.FC<SosModalProps> = ({
   };
 
   const handleNativeShare = async () => {
-    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-      try {
-        await navigator.share({
-          title: 'MaxBike · Auxilio GPS',
-          text: fullText,
-        });
-      } catch {
-        // User cancelled share sheet
-      }
+    try {
+      await shareTextNative('MaxBike · Auxilio GPS', fullText);
+    } catch {
+      // User cancelled share sheet or native chooser unavailable
     }
   };
 
-  const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+  const canNativeShare = canShareContent();
+  const isNative = Capacitor.isNativePlatform();
 
   return (
     <div
@@ -151,8 +149,8 @@ export const SosModal: React.FC<SosModalProps> = ({
           <div className="space-y-2.5">
             <a
               href={waHref}
-              target="_blank"
-              rel="noopener noreferrer"
+              target={isNative ? undefined : '_blank'}
+              rel={isNative ? undefined : 'noopener noreferrer'}
               className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-colors"
             >
               <MessageCircle className="w-5 h-5" />

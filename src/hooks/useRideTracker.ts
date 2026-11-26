@@ -273,8 +273,13 @@ export function useRideTracker(
           eleWindowRef.current.reduce((acc, v) => acc + v, 0) / eleWindowRef.current.length;
       }
 
-      const rawSpeedKmh =
+      const rawSensorSpeedKmh =
         typeof speed === 'number' && Number.isFinite(speed) && speed >= 0 ? speed * 3.6 : 0;
+      const isPoorAccuracy = typeof accuracy === 'number' && accuracy > 30;
+      const rawSpeedKmh =
+        rawSensorSpeedKmh <= 95 && !(isPoorAccuracy && rawSensorSpeedKmh > 60)
+          ? rawSensorSpeedKmh
+          : 0;
 
       const nextGps: LiveGpsState = {
         lat: latitude,
@@ -406,11 +411,14 @@ export function useRideTracker(
         const dtSec = Math.max(0.5, (nowTs - last.ts) / 1000);
         const impliedSpeedKmh = (dist / dtSec) * 3.6;
 
-        // Reject impossible GPS teleport spikes (> 95 km/h)
-        if (impliedSpeedKmh > 95) {
+        // Reject impossible GPS teleport spikes (> 85 km/h or large jumps on low-accuracy fixes)
+        if (impliedSpeedKmh > 85 || (typeof accuracy === 'number' && accuracy > 28 && impliedSpeedKmh > 55)) {
           return;
         }
         if (rawSpeedKmh === 0 && dist > 2.5) {
+          computedSpeedKmh = Math.min(85, impliedSpeedKmh);
+        } else if (dtSec >= 1 && rawSpeedKmh > 50 && impliedSpeedKmh < rawSpeedKmh * 0.45 && dist < 15) {
+          // Suppress single-sample Doppler speed spikes when GPS position barely moved
           computedSpeedKmh = impliedSpeedKmh;
         }
         // Ignore stationary micro-drift and filter dense sub-threshold jitter to save battery & memory
@@ -444,7 +452,11 @@ export function useRideTracker(
       const eleVal = Number(smoothedEle.toFixed(1));
       if (minAltRef.current === null || eleVal < minAltRef.current) minAltRef.current = eleVal;
       if (maxAltRef.current === null || eleVal > maxAltRef.current) maxAltRef.current = eleVal;
-      if (computedSpeedKmh > maxSpdRef.current) maxSpdRef.current = computedSpeedKmh;
+      const reliableFix = typeof accuracy !== 'number' || accuracy <= 25;
+      const consistentSpeed = !last || last.spd >= 3 || computedSpeedKmh <= 45;
+      if (reliableFix && consistentSpeed && computedSpeedKmh <= 85 && computedSpeedKmh > maxSpdRef.current) {
+        maxSpdRef.current = computedSpeedKmh;
+      }
 
       if (anchorEleRef.current === null) {
         anchorEleRef.current = eleVal;
@@ -738,16 +750,20 @@ export function useRideTracker(
     const currentGps = latestGpsRef.current;
     if (currentGps.lat !== null && currentGps.lng !== null) {
       const initialEle = currentGps.altitudeM ?? 0;
+      const reliableStartSpeed =
+        currentGps.speedKmh <= 65 && (currentGps.accuracyM === null || currentGps.accuracyM <= 25)
+          ? currentGps.speedKmh
+          : 0;
       minAltRef.current = initialEle;
       maxAltRef.current = initialEle;
       anchorEleRef.current = initialEle;
-      maxSpdRef.current = currentGps.speedKmh;
+      maxSpdRef.current = reliableStartSpeed;
       const firstPt: TrackPoint = {
         lat: currentGps.lat,
         lng: currentGps.lng,
         ele: initialEle,
         ts: now,
-        spd: currentGps.speedKmh,
+        spd: reliableStartSpeed,
         acc: currentGps.accuracyM ?? undefined,
       };
       trackPointsRef.current = [firstPt];

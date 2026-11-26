@@ -8,6 +8,7 @@ import {
   getSpeedColorHex,
   haversineMeters,
 } from '../services/geoMath';
+import { saveBlobToDevice, shareBlobOrSave } from '../services/nativeMediaExport';
 import type { Ride, RidePhoto, TrackColorMode } from '../types/ride';
 
 interface RideShareCardModalProps {
@@ -476,34 +477,32 @@ export const RideShareCardModal: React.FC<RideShareCardModalProps> = ({
   const handleDownload = async () => {
     const blob = await exportBlob();
     if (!blob) return;
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    onNotify('Tarjeta HD descargada en formato PNG.');
+    try {
+      const saved = await saveBlobToDevice(blob, fileName, 'image/png');
+      onNotify(
+        saved.native
+          ? `Tarjeta HD guardada en tu galería (${saved.folder}/${saved.fileName}).`
+          : 'Tarjeta HD descargada en formato PNG.'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'No se pudo guardar la tarjeta PNG.');
+    }
   };
 
   const handleShare = async () => {
     const blob = await exportBlob();
     if (!blob) return;
-    const file = new File([blob], fileName, { type: 'image/png' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      try {
-        await navigator.share({
-          title: `MaxBike · ${ride.title}`,
-          text: `${formatDistanceKm(ride.distanceMeters)} km en ${ride.region} (+${ride.elevationGainM} m · ${calories} kcal)`,
-          files: [file],
-        });
-        return;
-      } catch {
-        return;
+    try {
+      const res = await shareBlobOrSave(blob, fileName, 'image/png', {
+        title: `MaxBike · ${ride.title}`,
+        text: `${formatDistanceKm(ride.distanceMeters)} km en ${ride.region} (+${ride.elevationGainM} m · ${calories} kcal)`,
+      });
+      if (res.action === 'saved') {
+        onNotify('Tarjeta HD descargada en formato PNG.');
       }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'No se pudo compartir la tarjeta PNG.');
     }
-    await handleDownload();
   };
 
   return (
@@ -566,7 +565,7 @@ export const RideShareCardModal: React.FC<RideShareCardModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setAspect('9:16')}
-                  className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-semibold whitespace-nowrap transition-colors ${
+                  className={`min-h-[44px] min-w-0 px-2.5 py-2 rounded-xl border text-xs font-semibold text-center leading-tight transition-colors ${
                     aspect === '9:16'
                       ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300'
                       : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
@@ -577,7 +576,7 @@ export const RideShareCardModal: React.FC<RideShareCardModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setAspect('1:1')}
-                  className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-semibold whitespace-nowrap transition-colors ${
+                  className={`min-h-[44px] min-w-0 px-2.5 py-2 rounded-xl border text-xs font-semibold text-center leading-tight transition-colors ${
                     aspect === '1:1'
                       ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300'
                       : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
@@ -603,7 +602,7 @@ export const RideShareCardModal: React.FC<RideShareCardModalProps> = ({
                     key={opt.id}
                     type="button"
                     onClick={() => setColorMode(opt.id)}
-                    className={`min-h-[40px] px-2.5 py-2 rounded-xl border text-xs font-semibold whitespace-nowrap transition-colors ${
+                    className={`min-h-[40px] min-w-0 px-2 py-2 rounded-xl border text-xs font-semibold text-center leading-tight transition-colors ${
                       colorMode === opt.id
                         ? 'border-orange-500 bg-orange-50 dark:bg-orange-950/30 text-orange-700 dark:text-orange-300'
                         : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'

@@ -807,9 +807,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 onClick={() => batchTimePhotoInputRef.current?.click()}
                 disabled={timeSyncBusy}
                 title="Elegí fotos y videos grabados con tu celular y los ubicamos automáticamente en el mapa según fecha y hora"
-                className="min-h-[42px] px-3.5 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold inline-flex items-center gap-2 disabled:opacity-50 whitespace-nowrap"
+                className="min-h-[42px] px-3.5 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50 text-center leading-tight"
               >
-                <Clock className="w-4 h-4" />
+                <Clock className="w-4 h-4 shrink-0" />
                 {timeSyncBusy && timeSyncStatus ? timeSyncStatus : 'Sincronizar fotos y videos por hora'}
               </button>
             )}
@@ -923,18 +923,18 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 type="button"
                 onClick={() => void handleBackupAllMissingToDrive()}
                 disabled={driveBusy || rides.length === 0 || offlineOnlyMode}
-                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-40 whitespace-nowrap"
+                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-40 text-center leading-tight"
               >
-                <HardDriveUpload className="w-4 h-4" />
+                <HardDriveUpload className="w-4 h-4 shrink-0" />
                 Respaldar fotos nuevas en Drive
               </button>
               <button
                 type="button"
                 onClick={() => void handleRestoreFromDrive()}
                 disabled={driveBusy || offlineOnlyMode}
-                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 disabled:opacity-40 whitespace-nowrap"
+                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-1.5 disabled:opacity-40 text-center leading-tight"
               >
-                <CloudDownload className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+                <CloudDownload className="w-4 h-4 shrink-0 text-sky-600 dark:text-sky-400" />
                 Restaurar desde Drive
               </button>
             </>
@@ -1310,7 +1310,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
 
               {/* Route Map with Speed / Grade Color Selector */}
               <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2 space-y-2">
-                <div className="px-2 pt-1 flex items-center justify-between gap-2">
+                <div className="px-2 pt-1 flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
                     Mapa del recorrido
                   </span>
@@ -1350,6 +1350,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                   highlightPoint={hoverPoint}
                   fitBoundsTrigger={fitTrigger}
                   onSelectPhoto={onSelectPhoto}
+                  enableFullscreen
                   className="h-[320px] w-full"
                 />
               </div>

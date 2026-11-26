@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Maximize2, Minimize2 } from 'lucide-react';
 import * as maplibregl from 'maplibre-gl';
 import { ARGENTINA_DEFAULT_ZOOM, ARGENTINA_NATIONAL_CENTER } from '../data/argentinaRegions';
 import {
@@ -62,6 +63,9 @@ interface VectorOfflineMapProps {
   onViewChange?: (view: { lat: number; lng: number; zoom: number }) => void;
   onMapModeChange?: (mode: 'offline-vector' | 'online-vector' | 'no-map-offline') => void;
   onVisibleFeaturesChange?: (hits: VectorMapFeatureHit[]) => void;
+  enableFullscreen?: boolean;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
   className?: string;
 }
 
@@ -343,6 +347,9 @@ export const VectorOfflineMap: React.FC<VectorOfflineMapProps> = ({
   onViewChange,
   onMapModeChange,
   onVisibleFeaturesChange,
+  enableFullscreen = false,
+  isFullscreen: controlledFullscreen,
+  onToggleFullscreen,
   className = 'h-[420px] w-full',
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -357,6 +364,33 @@ export const VectorOfflineMap: React.FC<VectorOfflineMapProps> = ({
 
   const [mapMode, setMapMode] = useState<'offline-vector' | 'online-vector' | 'no-map-offline'>('online-vector');
   const [archiveVersion, setArchiveVersion] = useState(0);
+  const [internalFullscreen, setInternalFullscreen] = useState(false);
+
+  const isControlledFs = controlledFullscreen !== undefined || onToggleFullscreen !== undefined;
+  const activeFullscreen = isControlledFs ? Boolean(controlledFullscreen) : internalFullscreen;
+
+  const handleToggleFs = useCallback(() => {
+    if (onToggleFullscreen) {
+      onToggleFullscreen();
+    } else if (enableFullscreen) {
+      setInternalFullscreen((prev) => !prev);
+    }
+  }, [enableFullscreen, onToggleFullscreen]);
+
+  // Lock body scroll & support Escape key when internal fullscreen is active
+  useEffect(() => {
+    if (isControlledFs || !internalFullscreen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setInternalFullscreen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [internalFullscreen, isControlledFs]);
 
   const trackPointsRef = useRef(trackPoints);
   const trackColorModeRef = useRef<TrackColorMode>(trackColorMode);
@@ -931,7 +965,25 @@ export const VectorOfflineMap: React.FC<VectorOfflineMapProps> = ({
 
     mapRef.current = map;
 
+    const resizeMap = () => {
+      try {
+        map.resize();
+      } catch {
+        // Ignore resize race on unmount
+      }
+    };
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && containerRef.current) {
+      resizeObserver = new ResizeObserver(() => {
+        resizeMap();
+      });
+      resizeObserver.observe(containerRef.current);
+    }
+    window.addEventListener('resize', resizeMap);
+
     return () => {
+      resizeObserver?.disconnect();
+      window.removeEventListener('resize', resizeMap);
       photoMarkersRef.current.forEach((m) => m.remove());
       photoMarkersRef.current = [];
       plannerMarkersRef.current.forEach((m) => m.remove());
@@ -948,6 +1000,18 @@ export const VectorOfflineMap: React.FC<VectorOfflineMapProps> = ({
       styleReadyRef.current = false;
     };
   }, [queryVisiblePois, syncOverlays, syncSavedPhotoTeardrops]);
+
+  // Trigger an explicit resize pass whenever fullscreen state toggles
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const raf = window.requestAnimationFrame(() => map.resize());
+    const t = window.setTimeout(() => map.resize(), 120);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(t);
+    };
+  }, [activeFullscreen]);
 
   // Load or update vector style whenever theme, layer, offline state, POI filter, or local archive changes
   useEffect(() => {
@@ -1144,9 +1208,41 @@ export const VectorOfflineMap: React.FC<VectorOfflineMapProps> = ({
     });
   }, [onSelectPhoto, photos]);
 
+  const showBuiltInFullscreenButton =
+    (enableFullscreen && !isControlledFs) || (isControlledFs && !activeFullscreen && Boolean(onToggleFullscreen));
+
+  const wrapperClass =
+    !isControlledFs && internalFullscreen
+      ? 'fixed inset-0 z-[45] w-screen h-[100dvh] rounded-none overflow-hidden bg-slate-100 dark:bg-slate-900'
+      : `${className} relative ${activeFullscreen ? 'rounded-none' : 'rounded-2xl'} overflow-hidden bg-slate-100 dark:bg-slate-900`;
+
   return (
-    <div className={`${className} relative rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-900`}>
+    <div className={wrapperClass}>
       <div ref={containerRef} className="w-full h-full" />
+
+      {showBuiltInFullscreenButton && (
+        <button
+          type="button"
+          onClick={handleToggleFs}
+          title={activeFullscreen ? 'Salir de pantalla completa' : 'Ver mapa a pantalla completa'}
+          aria-label={activeFullscreen ? 'Salir de pantalla completa' : 'Ver mapa a pantalla completa'}
+          className={`absolute left-3 z-20 inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-300/80 dark:border-slate-700/90 bg-white/92 dark:bg-slate-900/90 backdrop-blur-md text-xs font-bold text-slate-800 dark:text-slate-100 shadow-md hover:bg-white dark:hover:bg-slate-800 transition-colors ${
+            !isControlledFs && internalFullscreen ? 'top-[max(0.75rem,env(safe-area-inset-top))]' : 'top-3'
+          }`}
+        >
+          {activeFullscreen ? (
+            <>
+              <Minimize2 className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+              <span>Salir</span>
+            </>
+          ) : (
+            <>
+              <Maximize2 className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+              <span>Pantalla completa</span>
+            </>
+          )}
+        </button>
+      )}
 
       {trackColorMode !== 'solid' && trackPoints.length >= 2 && (
         <div className="pointer-events-none absolute right-2.5 bottom-7 rounded-xl border border-slate-300/60 dark:border-slate-700/80 bg-white/90 dark:bg-slate-900/90 backdrop-blur-sm px-2.5 py-1.5 text-[10px] font-mono text-slate-700 dark:text-slate-200 shadow-sm">
@@ -1195,7 +1291,15 @@ export const VectorOfflineMap: React.FC<VectorOfflineMapProps> = ({
       )}
 
       {heatmapMode && savedRides.length > 0 && (
-        <div className="pointer-events-none absolute left-3 top-3 rounded-xl border border-orange-500/40 bg-slate-950/85 text-amber-100 backdrop-blur-sm px-3 py-1.5 text-[11px] font-semibold shadow-md flex items-center gap-2">
+        <div
+          className={`pointer-events-none absolute left-3 rounded-xl border border-orange-500/40 bg-slate-950/85 text-amber-100 backdrop-blur-sm px-3 py-1.5 text-[11px] font-semibold shadow-md flex items-center gap-2 ${
+            activeFullscreen
+              ? 'top-[calc(max(0.75rem,env(safe-area-inset-top))+3.5rem)]'
+              : showBuiltInFullscreenButton
+                ? 'top-14'
+                : 'top-3'
+          }`}
+        >
           <span className="inline-block w-2.5 h-2.5 rounded-full bg-gradient-to-tr from-orange-500 to-yellow-300" />
           <span>
             Mapa de calor · {savedRides.length} {savedRides.length === 1 ? 'recorrido' : 'recorridos'} ·{' '}

@@ -1170,6 +1170,7 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
               photos={photos}
               highlightPoint={hoverPoint}
               onSelectPhoto={onSelectPhoto}
+              enableFullscreen
               className="h-[300px] sm:h-[340px] w-full"
             />
           </div>
@@ -1188,7 +1189,7 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
           <form
             onSubmit={handleConfirmPhoto}
-            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4 shadow-xl"
+            className="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4 shadow-xl"
           >
             <h3 className="text-lg font-bold text-slate-900 dark:text-white">
               {pendingPhotoFile.type.startsWith('video/')
@@ -1241,7 +1242,7 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
           <form
             onSubmit={handleConfirmSaveRide}
-            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4 shadow-xl"
+            className="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4 shadow-xl"
           >
             <h3 className="text-lg font-bold text-slate-900 dark:text-white">Guardar recorrido</h3>
             <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 dark:bg-slate-800 p-3 text-center font-mono tabular-nums">

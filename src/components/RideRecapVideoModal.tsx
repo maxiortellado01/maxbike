@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import * as maplibregl from 'maplibre-gl';
 import {
   Download,
@@ -14,6 +15,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { uploadRecapVideoToDrive } from '../services/driveBackup';
 import {
   buildColoredTrackGeoJson,
@@ -21,6 +23,7 @@ import {
   formatDistanceKm,
   formatDuration,
 } from '../services/geoMath';
+import { saveBlobToDevice, shareBlobOrSave } from '../services/nativeMediaExport';
 import {
   decodeCustomAudioFile,
   MUSIC_PRESETS,
@@ -169,10 +172,19 @@ export const RideRecapVideoModal: React.FC<RideRecapVideoModalProps> = ({
   onNotify,
   onClose,
 }) => {
+  const isOnline = useOnlineStatus();
+  const satelliteUnavailable = offlineOnlyMode || !isOnline;
+
   const [aspect, setAspect] = useState<RecapAspectRatio>('9:16');
   const [mapTheme, setMapTheme] = useState<RecapMapTheme>(() =>
-    offlineOnlyMode || (typeof navigator !== 'undefined' && !navigator.onLine) ? 'topo' : 'satellite'
+    satelliteUnavailable ? 'topo' : 'satellite'
   );
+
+  useEffect(() => {
+    if (satelliteUnavailable && mapTheme === 'satellite') {
+      setMapTheme('topo');
+    }
+  }, [mapTheme, satelliteUnavailable]);
   const [trackColorMode, setTrackColorMode] = useState<TrackColorMode>(initialTrackColorMode);
   const [durationPreset, setDurationPreset] = useState<RecapDurationPreset>('normal');
   const [musicPreset, setMusicPreset] = useState<MusicPresetId>('ruta-libre');
@@ -205,7 +217,9 @@ export const RideRecapVideoModal: React.FC<RideRecapVideoModalProps> = ({
     url: string;
     fileName: string;
     mimeType: string;
+    savedFolder?: string;
   } | null>(null);
+  const [savingGallery, setSavingGallery] = useState(false);
   const [uploadingDrive, setUploadingDrive] = useState(false);
 
   const videoWidth = aspect === '9:16' ? 720 : 1280;
@@ -836,46 +850,73 @@ export const RideRecapVideoModal: React.FC<RideRecapVideoModalProps> = ({
         .slice(0, 36) || 'recorrido';
     const fileName = `maxbike-${slug}.${actualExt}`;
     const url = URL.createObjectURL(blob);
+    const finalMime = blob.type || `video/${actualExt}`;
+
+    let savedFolder: string | undefined;
+    if (Capacitor.isNativePlatform()) {
+      try {
+        const saved = await saveBlobToDevice(blob, fileName, finalMime);
+        savedFolder = saved.folder;
+      } catch {
+        // User can retry via the "Guardar en galería" button below
+      }
+    }
 
     setExportedVideo({
       blob,
       url,
       fileName,
-      mimeType: blob.type || `video/${actualExt}`,
+      mimeType: finalMime,
+      savedFolder,
     });
-    onNotify('Video resumen generado. Ya podés descargarlo o compartirlo.');
+
+    if (savedFolder) {
+      onNotify(`Video guardado en ${savedFolder}/${fileName}. Ya podés verlo en tu galería o compartirlo.`);
+    } else {
+      onNotify('Video resumen generado. Ya podés guardarlo o compartirlo.');
+    }
   };
 
-  const handleDownloadExported = () => {
-    if (!exportedVideo) return;
-    const a = document.createElement('a');
-    a.href = exportedVideo.url;
-    a.download = exportedVideo.fileName;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+  const handleDownloadExported = async () => {
+    if (!exportedVideo || savingGallery) return;
+    setSavingGallery(true);
+    try {
+      const saved = await saveBlobToDevice(
+        exportedVideo.blob,
+        exportedVideo.fileName,
+        exportedVideo.mimeType
+      );
+      setExportedVideo((prev) => (prev ? { ...prev, savedFolder: saved.folder } : prev));
+      onNotify(
+        saved.native
+          ? `Video guardado en ${saved.folder}/${saved.fileName} (visible en tu galería / Archivos).`
+          : `Video descargado: ${saved.fileName}`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'No se pudo guardar el video en el celular.');
+    } finally {
+      setSavingGallery(false);
+    }
   };
 
   const handleShareExported = async () => {
     if (!exportedVideo) return;
-    const file = new File([exportedVideo.blob], exportedVideo.fileName, {
-      type: exportedVideo.mimeType,
-    });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      try {
-        await navigator.share({
+    try {
+      const res = await shareBlobOrSave(
+        exportedVideo.blob,
+        exportedVideo.fileName,
+        exportedVideo.mimeType,
+        {
           title: `MaxBike · ${ride.title}`,
           text: `Mirá mi recorrido en bicicleta: ${formatDistanceKm(ride.distanceMeters)} km (${ride.region})`,
-          files: [file],
-        });
-        return;
-      } catch {
-        // User cancelled or share failed; fall through gracefully
-        return;
+        }
+      );
+      if (res.action === 'saved') {
+        onNotify(`Video descargado: ${exportedVideo.fileName}`);
       }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'No se pudo compartir el video.');
     }
-    handleDownloadExported();
-    onNotify('Video descargado. Podés compartirlo directo desde tu galería.');
   };
 
   const handleUploadExportedToDrive = async () => {
@@ -896,32 +937,40 @@ export const RideRecapVideoModal: React.FC<RideRecapVideoModalProps> = ({
     }
   };
 
+  const isNativeAndroid = Capacitor.isNativePlatform();
   const canNativeShare =
-    typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+    isNativeAndroid || (typeof navigator !== 'undefined' && typeof navigator.share === 'function');
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-2 sm:p-4 overflow-y-auto"
-      onClick={() => {
-        if (!isRecording) {
-          stopPlayback();
-          onClose();
-        }
-      }}
-    >
-      {/* Hidden offscreen 3D MapLibre surface matching exact output video resolution */}
+    <>
+      {/* Hidden offscreen 3D MapLibre surface kept outside the modal flex layout so .maplibregl-map (position: relative) never squeezes the modal */}
       <div
         ref={hiddenMapContainerRef}
         aria-hidden="true"
-        className={`fixed -left-[9999px] -top-[9999px] pointer-events-none opacity-0 ${
-          aspect === '9:16' ? 'w-[720px] h-[1280px]' : 'w-[1280px] h-[720px]'
-        }`}
+        style={{
+          position: 'fixed',
+          left: '-9999px',
+          top: '-9999px',
+          width: `${videoWidth}px`,
+          height: `${videoHeight}px`,
+          pointerEvents: 'none',
+          opacity: 0,
+        }}
       />
 
       <div
-        className="w-full max-w-5xl max-h-[94vh] overflow-y-auto rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B111E] text-slate-900 dark:text-slate-100 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-2 sm:p-4 overflow-y-auto"
+        onClick={() => {
+          if (!isRecording) {
+            stopPlayback();
+            onClose();
+          }
+        }}
       >
+        <div
+          className="w-full max-w-5xl max-h-[94vh] overflow-y-auto overflow-x-hidden rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B111E] text-slate-900 dark:text-slate-100 shadow-2xl"
+          onClick={(e) => e.stopPropagation()}
+        >
         {/* Header Bar */}
         <div className="sticky top-0 z-10 flex items-center justify-between gap-3 px-4 sm:px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0B111E]/95 backdrop-blur-md">
           <div className="min-w-0">
@@ -1049,7 +1098,7 @@ export const RideRecapVideoModal: React.FC<RideRecapVideoModalProps> = ({
                     setExportedVideo(null);
                     setAspect('9:16');
                   }}
-                  className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap ${
+                  className={`min-h-[44px] min-w-0 px-2.5 py-2 rounded-xl border text-xs font-semibold text-center leading-tight transition-colors ${
                     aspect === '9:16'
                       ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300'
                       : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
@@ -1065,7 +1114,7 @@ export const RideRecapVideoModal: React.FC<RideRecapVideoModalProps> = ({
                     setExportedVideo(null);
                     setAspect('16:9');
                   }}
-                  className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap ${
+                  className={`min-h-[44px] min-w-0 px-2.5 py-2 rounded-xl border text-xs font-semibold text-center leading-tight transition-colors ${
                     aspect === '16:9'
                       ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300'
                       : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
@@ -1091,13 +1140,13 @@ export const RideRecapVideoModal: React.FC<RideRecapVideoModalProps> = ({
                   <button
                     key={opt.id}
                     type="button"
-                    disabled={isRecording || (opt.id === 'satellite' && offlineOnlyMode)}
+                    disabled={isRecording || (opt.id === 'satellite' && satelliteUnavailable)}
                     onClick={() => {
                       stopPlayback();
                       setExportedVideo(null);
                       setMapTheme(opt.id);
                     }}
-                    className={`min-h-[42px] px-2.5 py-2 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap disabled:opacity-40 ${
+                    className={`min-h-[42px] min-w-0 px-2.5 py-2 rounded-xl border text-xs font-semibold text-center leading-tight transition-colors disabled:opacity-40 ${
                       mapTheme === opt.id
                         ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300'
                         : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
@@ -1129,7 +1178,7 @@ export const RideRecapVideoModal: React.FC<RideRecapVideoModalProps> = ({
                       setExportedVideo(null);
                       setTrackColorMode(opt.id);
                     }}
-                    className={`min-h-[40px] px-2 py-2 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap ${
+                    className={`min-h-[40px] min-w-0 px-2 py-2 rounded-xl border text-xs font-semibold text-center leading-tight transition-colors ${
                       trackColorMode === opt.id
                         ? 'border-orange-500 bg-orange-50 dark:bg-orange-950/30 text-orange-700 dark:text-orange-300'
                         : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
@@ -1161,7 +1210,7 @@ export const RideRecapVideoModal: React.FC<RideRecapVideoModalProps> = ({
                       setExportedVideo(null);
                       setDurationPreset(opt.id);
                     }}
-                    className={`min-h-[42px] px-2.5 py-2 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap ${
+                    className={`min-h-[42px] min-w-0 px-2 py-2 rounded-xl border text-xs font-semibold text-center leading-tight transition-colors ${
                       durationPreset === opt.id
                         ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300'
                         : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
@@ -1270,22 +1319,34 @@ export const RideRecapVideoModal: React.FC<RideRecapVideoModalProps> = ({
 
               {exportedVideo && !isRecording && (
                 <div className="space-y-2 pt-1">
+                  {exportedVideo.savedFolder && (
+                    <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-500/30 rounded-xl px-3 py-2">
+                      Guardado en {exportedVideo.savedFolder}/{exportedVideo.fileName}
+                    </p>
+                  )}
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      onClick={handleDownloadExported}
-                      className="min-h-[46px] px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                      disabled={savingGallery}
+                      onClick={() => void handleDownloadExported()}
+                      className="min-h-[46px] min-w-0 px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 text-center leading-tight disabled:opacity-50"
                     >
-                      <Download className="w-4 h-4" />
-                      Descargar video
+                      <Download className="w-4 h-4 shrink-0" />
+                      <span>
+                        {savingGallery
+                          ? 'Guardando...'
+                          : isNativeAndroid
+                            ? 'Guardar en galería'
+                            : 'Descargar video'}
+                      </span>
                     </button>
                     <button
                       type="button"
                       onClick={() => void handleShareExported()}
-                      className="min-h-[46px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                      className="min-h-[46px] min-w-0 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold inline-flex items-center justify-center gap-1.5 text-center leading-tight"
                     >
-                      <Share2 className="w-4 h-4 text-orange-500" />
-                      {canNativeShare ? 'Compartir' : 'Guardar copia'}
+                      <Share2 className="w-4 h-4 text-orange-500 shrink-0" />
+                      <span>{canNativeShare ? 'Compartir' : 'Guardar copia'}</span>
                     </button>
                   </div>
 
@@ -1311,5 +1372,6 @@ export const RideRecapVideoModal: React.FC<RideRecapVideoModalProps> = ({
         </div>
       </div>
     </div>
+    </>
   );
 };

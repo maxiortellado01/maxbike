@@ -4,6 +4,8 @@ import {
   ArrowLeftRight,
   Bike,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Cloud,
   Compass,
   Download,
@@ -16,6 +18,8 @@ import {
   Layers,
   Loader2,
   MapPin,
+  Maximize2,
+  Minimize2,
   Mountain,
   Navigation,
   Route,
@@ -167,6 +171,8 @@ export const OfflineMapView: React.FC<OfflineMapViewProps> = ({
   const [showSavedRides, setShowSavedRides] = useState(true);
   const [heatmapMode, setHeatmapMode] = useState(false);
   const [savedPhotoPins, setSavedPhotoPins] = useState<PhotoPinMeta[]>([]);
+  const [isMapFullscreen, setIsMapFullscreen] = useState(false);
+  const [fsSheetCollapsed, setFsSheetCollapsed] = useState(false);
 
   // Interactive Route Planner state
   const [plannerActive, setPlannerActive] = useState(false);
@@ -204,8 +210,25 @@ export const OfflineMapView: React.FC<OfflineMapViewProps> = ({
     if (autoStartPlannerTrigger > 0) {
       setMarkerModeActive(false);
       setPlannerActive(true);
+      setIsMapFullscreen(true);
+      setFsSheetCollapsed(false);
     }
   }, [autoStartPlannerTrigger]);
+
+  // Lock body scroll & handle Escape key when fullscreen map workspace is open
+  useEffect(() => {
+    if (!isMapFullscreen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setIsMapFullscreen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isMapFullscreen]);
 
   // Recalculate planned route geometry, turn cues, and elevation profile whenever waypoints or mode change
   useEffect(() => {
@@ -267,6 +290,7 @@ export const OfflineMapView: React.FC<OfflineMapViewProps> = ({
       if (next) {
         setMarkerModeActive(false);
         setPendingMarkerCoords(null);
+        setFsSheetCollapsed(false);
       } else {
         setEditingPlanId(null);
         setEditingCreatedAtMs(null);
@@ -281,6 +305,7 @@ export const OfflineMapView: React.FC<OfflineMapViewProps> = ({
       if (next) {
         setPlannerActive(false);
         setSelectedMarker(null);
+        setFsSheetCollapsed(false);
       } else {
         setPendingMarkerCoords(null);
         setMarkerName('');
@@ -555,7 +580,7 @@ export const OfflineMapView: React.FC<OfflineMapViewProps> = ({
             <button
               type="button"
               onClick={() => onChangeLayerStyle('standard')}
-              className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors text-center leading-tight ${
                 layerStyle === 'standard'
                   ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
                   : 'text-slate-600 dark:text-slate-300'
@@ -566,7 +591,7 @@ export const OfflineMapView: React.FC<OfflineMapViewProps> = ({
             <button
               type="button"
               onClick={() => onChangeLayerStyle('topo')}
-              className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors text-center leading-tight ${
                 layerStyle === 'topo'
                   ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
                   : 'text-slate-600 dark:text-slate-300'
@@ -579,26 +604,26 @@ export const OfflineMapView: React.FC<OfflineMapViewProps> = ({
           <button
             type="button"
             onClick={handleTogglePlanner}
-            className={`inline-flex items-center gap-2 min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap ${
+            className={`inline-flex items-center justify-center gap-2 min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold transition-colors text-center leading-tight ${
               plannerActive
                 ? 'bg-emerald-600 text-white shadow-sm'
                 : 'border border-emerald-500/60 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/50'
             }`}
           >
-            <Route className="w-4 h-4" />
+            <Route className="w-4 h-4 shrink-0" />
             {plannerActive ? 'Planificando ruta (Activo)' : 'Planificar ruta'}
           </button>
 
           <button
             type="button"
             onClick={handleToggleMarkerMode}
-            className={`inline-flex items-center gap-2 min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap ${
+            className={`inline-flex items-center justify-center gap-2 min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold transition-colors text-center leading-tight ${
               markerModeActive
                 ? 'bg-amber-600 text-white shadow-sm'
                 : 'border border-amber-500/60 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/50'
             }`}
           >
-            <MapPin className="w-4 h-4" />
+            <MapPin className="w-4 h-4 shrink-0" />
             {markerModeActive ? 'Marcando punto (Activo)' : 'Marcar punto'}
           </button>
 
@@ -717,7 +742,15 @@ export const OfflineMapView: React.FC<OfflineMapViewProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setIsMapFullscreen(true)}
+            className="inline-flex items-center gap-2 min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 text-xs font-bold whitespace-nowrap shadow-xs"
+          >
+            <Maximize2 className="w-4 h-4" />
+            Pantalla completa
+          </button>
           <button
             type="button"
             onClick={() => setCenterTrigger((c) => c + 1)}
@@ -754,14 +787,27 @@ export const OfflineMapView: React.FC<OfflineMapViewProps> = ({
                     Tocá el mapa para marcar los puntos (A = inicio, B = destino). Podés arrastrar cualquier pin para ajustar el camino.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleTogglePlanner}
-                  aria-label="Cerrar planificador"
-                  className="min-h-[34px] min-w-[34px] rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 hover:text-slate-800 dark:hover:text-white"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMapFullscreen(true);
+                      setFsSheetCollapsed(false);
+                    }}
+                    className="min-h-[34px] px-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                    Trazar en pantalla completa
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleTogglePlanner}
+                    aria-label="Cerrar planificador"
+                    className="min-h-[34px] min-w-[34px] rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 hover:text-slate-800 dark:hover:text-white"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
 
               {/* Mode + Point Actions */}
@@ -770,7 +816,7 @@ export const OfflineMapView: React.FC<OfflineMapViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setPlanMode('bike')}
-                    className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                    className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold transition-colors text-center leading-tight ${
                       planMode === 'bike'
                         ? 'bg-white dark:bg-slate-700 text-emerald-700 dark:text-emerald-300 shadow-sm'
                         : 'text-slate-600 dark:text-slate-300'
@@ -781,7 +827,7 @@ export const OfflineMapView: React.FC<OfflineMapViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setPlanMode('direct')}
-                    className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                    className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold transition-colors text-center leading-tight ${
                       planMode === 'direct'
                         ? 'bg-white dark:bg-slate-700 text-emerald-700 dark:text-emerald-300 shadow-sm'
                         : 'text-slate-600 dark:text-slate-300'
@@ -948,9 +994,9 @@ export const OfflineMapView: React.FC<OfflineMapViewProps> = ({
                     type="button"
                     disabled={planComputing || planSaving}
                     onClick={() => void handleConfirmSavePlan(true)}
-                    className="min-h-[40px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-40 whitespace-nowrap"
+                    className="min-h-[40px] px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-40 text-center leading-tight"
                   >
-                    <Navigation className="w-3.5 h-3.5" />
+                    <Navigation className="w-3.5 h-3.5 shrink-0" />
                     Guardar y Seguir con GPS
                   </button>
                 </div>
@@ -1114,7 +1160,74 @@ export const OfflineMapView: React.FC<OfflineMapViewProps> = ({
             </div>
           )}
 
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2">
+          <div
+            className={
+              isMapFullscreen
+                ? 'fixed inset-0 z-[45] flex flex-col bg-slate-950'
+                : 'rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2'
+            }
+          >
+            {/* Floating Fullscreen Top Toolbar (leaves top-right clear for MapLibre zoom/compass controls) */}
+            {isMapFullscreen && (
+              <div className="pointer-events-none absolute top-[max(0.75rem,env(safe-area-inset-top))] left-3 right-14 z-20 flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setIsMapFullscreen(false)}
+                  className="pointer-events-auto inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-300/80 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md text-xs font-bold text-slate-900 dark:text-white shadow-lg"
+                >
+                  <Minimize2 className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+                  Salir
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleTogglePlanner}
+                  className={`pointer-events-auto inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold shadow-lg backdrop-blur-md transition-colors ${
+                    plannerActive
+                      ? 'bg-emerald-600 text-white border border-emerald-400/60'
+                      : 'border border-slate-300/80 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 text-emerald-700 dark:text-emerald-300'
+                  }`}
+                >
+                  <Route className="w-4 h-4 shrink-0" />
+                  {plannerActive ? 'Trazando ruta' : 'Trazar ruta'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleToggleMarkerMode}
+                  className={`pointer-events-auto inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold shadow-lg backdrop-blur-md transition-colors ${
+                    markerModeActive
+                      ? 'bg-amber-600 text-white border border-amber-400/60'
+                      : 'border border-slate-300/80 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 text-amber-700 dark:text-amber-300'
+                  }`}
+                >
+                  <MapPin className="w-4 h-4 shrink-0" />
+                  {markerModeActive ? 'Marcando' : 'Marcar'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onChangeLayerStyle(layerStyle === 'standard' ? 'topo' : 'standard')}
+                  title="Cambiar estilo del mapa"
+                  className="pointer-events-auto inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-300/80 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md text-xs font-semibold text-slate-800 dark:text-slate-100 shadow-lg"
+                >
+                  <Layers className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+                  {layerStyle === 'standard' ? 'Calles' : 'Senderos'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setCenterTrigger((c) => c + 1)}
+                  disabled={gpsLat === null}
+                  aria-label="Centrar en mi ubicación GPS"
+                  title="Centrar GPS"
+                  className="pointer-events-auto inline-flex items-center justify-center min-h-[40px] min-w-[40px] rounded-xl border border-slate-300/80 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md text-sky-600 dark:text-sky-400 shadow-lg disabled:opacity-40"
+                >
+                  <Compass className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
             <VectorOfflineMap
               layerStyle={layerStyle}
               offlineOnly={offlineOnlyMode}
@@ -1152,22 +1265,294 @@ export const OfflineMapView: React.FC<OfflineMapViewProps> = ({
               onViewChange={setMapView}
               onMapModeChange={setMapMode}
               onVisibleFeaturesChange={setVisiblePois}
-              className="h-[420px] sm:h-[520px] lg:h-[640px] w-full"
+              isFullscreen={isMapFullscreen}
+              onToggleFullscreen={() => setIsMapFullscreen((prev) => !prev)}
+              className={
+                isMapFullscreen
+                  ? 'flex-1 w-full h-full'
+                  : 'h-[52vh] min-h-[420px] sm:h-[560px] lg:h-[660px] w-full'
+              }
             />
-            <div className="px-3 pt-2.5 pb-1 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-              <span className="font-mono tabular-nums">
-                {gpsLat !== null && gpsLng !== null
-                  ? `GPS ${gpsLat.toFixed(5)}, ${gpsLng.toFixed(5)} · ±${gpsAccuracyM ?? '--'} m · Zoom ${mapView.zoom}`
-                  : `Vista ${mapView.lat.toFixed(3)}, ${mapView.lng.toFixed(3)} · Zoom ${mapView.zoom}`}
-              </span>
-              <span className="font-mono tabular-nums">
-                {mapMode === 'offline-vector'
-                  ? `Vector Offline · Argentina (${formatBytes(vectorStatus.sizeBytes)})`
-                  : mapMode === 'online-vector'
-                    ? 'Vector Online (OpenFreeMap)'
-                    : 'Sin conexión ni mapa local'}
-              </span>
-            </div>
+
+            {/* Floating Fullscreen Bottom Dock: Route Planner / Marker Form / Selected Marker */}
+            {isMapFullscreen && plannerActive && (
+              <div className="pointer-events-none absolute inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-20 flex justify-center">
+                <div className="pointer-events-auto w-full max-w-xl rounded-2xl border border-emerald-500/60 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-2xl p-3 space-y-2.5 max-h-[46vh] overflow-y-auto">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0 flex flex-wrap items-center gap-1.5 text-xs font-mono tabular-nums font-bold text-slate-900 dark:text-white">
+                      <span className="inline-flex items-center gap-1 font-sans text-emerald-700 dark:text-emerald-400">
+                        <Route className="w-3.5 h-3.5 shrink-0" />
+                        {planWaypoints.length} {planWaypoints.length === 1 ? 'pto' : 'pts'}
+                      </span>
+                      {planWaypoints.length >= 2 && (
+                        <>
+                          <span>·</span>
+                          <span>{formatDistanceKm(planDistanceM)} km</span>
+                          <span>·</span>
+                          <span>~{planEstMin}m</span>
+                          {planElevation && (
+                            <>
+                              <span>·</span>
+                              <span className="text-amber-600 dark:text-amber-400">+{planElevation.gainM}m</span>
+                            </>
+                          )}
+                        </>
+                      )}
+                      {planWaypoints.length === 0 && (
+                        <span className="font-sans font-medium text-slate-500 dark:text-slate-400">
+                          Tocá el mapa para marcar inicio y destino
+                        </span>
+                      )}
+                      {(planComputing || planEleLoading) && (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-500" />
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setFsSheetCollapsed((c) => !c)}
+                        aria-label={fsSheetCollapsed ? 'Mostrar controles' : 'Minimizar controles'}
+                        className="min-h-[34px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 inline-flex items-center gap-1"
+                      >
+                        {fsSheetCollapsed ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleTogglePlanner}
+                        aria-label="Cerrar planificador"
+                        className="min-h-[34px] min-w-[34px] rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {!fsSheetCollapsed && (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <div className="inline-flex items-center rounded-xl bg-slate-100 dark:bg-slate-800 p-0.5">
+                          <button
+                            type="button"
+                            onClick={() => setPlanMode('bike')}
+                            className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                              planMode === 'bike'
+                                ? 'bg-white dark:bg-slate-700 text-emerald-700 dark:text-emerald-300 shadow-sm'
+                                : 'text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            Caminos (Bici)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPlanMode('direct')}
+                            className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                              planMode === 'direct'
+                                ? 'bg-white dark:bg-slate-700 text-emerald-700 dark:text-emerald-300 shadow-sm'
+                                : 'text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            Recta / Sendero
+                          </button>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1">
+                          {gpsLat !== null && gpsLng !== null && (
+                            <button
+                              type="button"
+                              onClick={handleAddGpsAsWaypoint}
+                              className="min-h-[32px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-sky-700 dark:text-sky-300 inline-flex items-center gap-1"
+                            >
+                              <Compass className="w-3.5 h-3.5" />
+                              +GPS
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={planWaypoints.length === 0}
+                            onClick={handleUndoWaypoint}
+                            className="min-h-[32px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 disabled:opacity-40 inline-flex items-center gap-1"
+                          >
+                            <Undo2 className="w-3.5 h-3.5" />
+                            Deshacer
+                          </button>
+                          <button
+                            type="button"
+                            disabled={planWaypoints.length < 2}
+                            onClick={handleReverseWaypoints}
+                            aria-label="Invertir ruta"
+                            className="min-h-[32px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 disabled:opacity-40 inline-flex items-center gap-1"
+                          >
+                            <ArrowLeftRight className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={planWaypoints.length === 0}
+                            onClick={handleClearPlanner}
+                            aria-label="Limpiar puntos"
+                            className="min-h-[32px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-rose-600 dark:text-rose-400 disabled:opacity-40 inline-flex items-center gap-1"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {planWaypoints.length >= 2 && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-200/80 dark:border-slate-800">
+                          <input
+                            type="text"
+                            maxLength={120}
+                            value={planName}
+                            onChange={(e) => setPlanName(e.target.value)}
+                            placeholder={`Nombre de la ruta (${formatDistanceKm(planDistanceM)} km)`}
+                            className="flex-1 min-w-[160px] min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
+                          />
+                          <button
+                            type="button"
+                            disabled={planComputing || planSaving}
+                            onClick={() => void handleConfirmSavePlan(false)}
+                            className="min-h-[38px] px-3 rounded-xl border border-emerald-500 text-emerald-700 dark:text-emerald-300 text-xs font-bold inline-flex items-center gap-1 disabled:opacity-40"
+                          >
+                            <Save className="w-3.5 h-3.5" />
+                            Guardar
+                          </button>
+                          <button
+                            type="button"
+                            disabled={planComputing || planSaving}
+                            onClick={() => {
+                              void handleConfirmSavePlan(true).then(() => setIsMapFullscreen(false));
+                            }}
+                            className="min-h-[38px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 disabled:opacity-40"
+                          >
+                            <Navigation className="w-3.5 h-3.5" />
+                            Seguir GPS
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {isMapFullscreen && markerModeActive && (
+              <div className="pointer-events-none absolute inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-20 flex justify-center">
+                <form
+                  onSubmit={(e) => void handleSaveNewMarker(e)}
+                  className="pointer-events-auto w-full max-w-xl rounded-2xl border border-amber-500/60 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-2xl p-3 space-y-2.5 max-h-[50vh] overflow-y-auto"
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-mono tabular-nums font-semibold text-slate-800 dark:text-slate-100 truncate">
+                      {pendingMarkerCoords
+                        ? `Punto: ${pendingMarkerCoords.lat.toFixed(5)}, ${pendingMarkerCoords.lng.toFixed(5)}`
+                        : 'Tocá el mapa para ubicar el marcador'}
+                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {gpsLat !== null && gpsLng !== null && (
+                        <button
+                          type="button"
+                          onClick={handleUseCurrentGpsForMarker}
+                          className="min-h-[30px] px-2 rounded-lg border border-sky-500/50 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 text-[11px] font-semibold inline-flex items-center gap-1"
+                        >
+                          <Compass className="w-3.5 h-3.5" />
+                          +GPS
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleToggleMarkerMode}
+                        aria-label="Cerrar modo marcador"
+                        className="min-h-[30px] min-w-[30px] rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {(Object.keys(CUSTOM_MARKER_META) as CustomMapMarkerCategory[]).map((cat) => {
+                      const meta = CUSTOM_MARKER_META[cat];
+                      const active = markerCategory === cat;
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setMarkerCategory(cat)}
+                          className={`min-h-[30px] px-2 py-0.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 ${
+                            active
+                              ? 'border-slate-900 dark:border-white bg-slate-900 dark:bg-white text-white dark:text-slate-900'
+                              : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                          }`}
+                        >
+                          <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: meta.color }} />
+                          {meta.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={markerName}
+                      onChange={(e) => setMarkerName(e.target.value)}
+                      placeholder={`Nombre (ej. ${CUSTOM_MARKER_META[markerCategory].label})`}
+                      className="flex-1 min-w-[150px] min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!pendingMarkerCoords || markerSaving}
+                      className="min-h-[38px] px-3.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-40"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      Guardar
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+
+            {isMapFullscreen && selectedMarker && !markerModeActive && !plannerActive && (
+              <div className="pointer-events-none absolute inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-20 flex justify-center">
+                <div className="pointer-events-auto w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-3.5 py-2.5 flex items-center justify-between gap-2 shadow-2xl">
+                  <div className="min-w-0 flex items-center gap-2">
+                    <span
+                      className="w-3 h-3 rounded-full shrink-0"
+                      style={{ backgroundColor: CUSTOM_MARKER_META[selectedMarker.category]?.color || '#D97706' }}
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-900 dark:text-white truncate">{selectedMarker.name}</p>
+                      {selectedMarker.note && (
+                        <p className="text-[11px] text-slate-500 dark:text-slate-300 truncate">{selectedMarker.note}</p>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMarker(null)}
+                    aria-label="Cerrar detalle"
+                    className="min-h-[32px] min-w-[32px] rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {!isMapFullscreen && (
+              <div className="px-3 pt-2.5 pb-1 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <span className="font-mono tabular-nums">
+                  {gpsLat !== null && gpsLng !== null
+                    ? `GPS ${gpsLat.toFixed(5)}, ${gpsLng.toFixed(5)} · ±${gpsAccuracyM ?? '--'} m · Zoom ${mapView.zoom}`
+                    : `Vista ${mapView.lat.toFixed(3)}, ${mapView.lng.toFixed(3)} · Zoom ${mapView.zoom}`}
+                </span>
+                <span className="font-mono tabular-nums">
+                  {mapMode === 'offline-vector'
+                    ? `Vector Offline · Argentina (${formatBytes(vectorStatus.sizeBytes)})`
+                    : mapMode === 'online-vector'
+                      ? 'Vector Online (OpenFreeMap)'
+                      : 'Sin conexión ni mapa local'}
+                </span>
+              </div>
+            )}
           </div>
         </div>
 
