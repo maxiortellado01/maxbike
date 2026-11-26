@@ -112,9 +112,15 @@ class OpfsKeyedFileSource extends FileSource {
 }
 
 let protocolRegistered = false;
+let workerConfigured = false;
 let sharedProtocol: Protocol | null = null;
 
 export function ensurePMTilesProtocol(): Protocol {
+  if (!workerConfigured && typeof window !== 'undefined') {
+    const workerUrl = `${window.location.origin}/map-assets/maplibre-gl-worker.js`;
+    maplibregl.setWorkerUrl(workerUrl);
+    workerConfigured = true;
+  }
   if (!sharedProtocol) {
     sharedProtocol = new Protocol({ metadata: false });
   }

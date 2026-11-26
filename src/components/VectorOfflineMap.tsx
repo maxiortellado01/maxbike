@@ -895,6 +895,11 @@ export const VectorOfflineMap: React.FC<VectorOfflineMapProps> = ({
     };
 
     map.on('style.load', handleStyleLoad);
+    map.on('error', (ev) => {
+      if (ev?.error) {
+        console.warn('[MaxBike MapLibre]', ev.error.message || ev.error);
+      }
+    });
     map.on('moveend', handleMoveOrIdle);
     map.on('zoomend', handleMoveOrIdle);
     map.on('idle', () => queryVisiblePois(map));

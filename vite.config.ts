@@ -85,6 +85,40 @@ export default defineConfig(() => {
           type: 'module',
         },
       }),
+      // Bundles maplibre-gl v6's WebWorker (which Vite does not auto-detect from
+      // MapLibre's dynamic new URL('./' + workerName, import.meta.url)) so offline
+      // PMTiles and online vector tiles decode reliably in production PWA & Android APK.
+      {
+        name: 'bundle-maplibre-worker',
+        configureServer(server) {
+          server.middlewares.use('/map-assets/maplibre-gl-worker.js', (_req, res, next) => {
+            const workerSrc = path.resolve(__dirname, 'node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs');
+            if (!fs.existsSync(workerSrc)) {
+              next();
+              return;
+            }
+            res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+            fs.createReadStream(workerSrc).pipe(res);
+          });
+        },
+        generateBundle() {
+          const workerSrc = path.resolve(__dirname, 'node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs');
+          if (!fs.existsSync(workerSrc)) {
+            return;
+          }
+          const source = fs.readFileSync(workerSrc);
+          this.emitFile({
+            type: 'asset',
+            fileName: 'map-assets/maplibre-gl-worker.js',
+            source,
+          });
+          this.emitFile({
+            type: 'asset',
+            fileName: 'assets/maplibre-gl-worker.mjs',
+            source,
+          });
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
