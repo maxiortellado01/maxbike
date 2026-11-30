@@ -1,20 +1,27 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import {
+  AlertTriangle,
   ArrowLeftRight,
+  ArrowUp,
   Bike,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Cloud,
   Compass,
+  CornerUpLeft,
+  CornerUpRight,
   Download,
   Droplets,
   Edit3,
+  Flag,
   Flame,
   FolderOpen,
   Fuel,
+  Gauge,
   Globe,
+  Home,
   Layers,
   Loader2,
   MapPin,
@@ -22,6 +29,7 @@ import {
   Minimize2,
   Mountain,
   Navigation,
+  RotateCcw,
   Route,
   Save,
   Search,
@@ -56,9 +64,11 @@ import {
   type VectorMapStatus,
 } from '../services/vectorMapService';
 import { CUSTOM_MARKER_META } from '../services/riderPrefs';
+import type { TrackerStatus } from '../hooks/useRideTracker';
 import type {
   CustomMapMarker,
   CustomMapMarkerCategory,
+  GuideNavigationStatus,
   GuidePoint,
   GuideRoute,
   MapLayerStyle,
@@ -69,6 +79,7 @@ import type {
   RouteTurnCue,
   TrackColorMode,
   TrackPoint,
+  TurnDirection,
 } from '../types/ride';
 import { VectorOfflineMap, type VectorMapFeatureHit } from './VectorOfflineMap';
 
@@ -77,12 +88,18 @@ interface OfflineMapViewProps {
   gpsLat: number | null;
   gpsLng: number | null;
   gpsAccuracyM: number | null;
+  trackerStatus?: TrackerStatus;
+  liveSpeedKmh?: number;
+  liveDistanceMeters?: number;
   trackPoints: TrackPoint[];
   trackColorMode: TrackColorMode;
   onChangeTrackColorMode: (mode: TrackColorMode) => void;
   guideRoute: GuideRoute | null;
+  guideStatus?: GuideNavigationStatus | null;
   onImportGpxFile: (file: File) => Promise<void>;
   onClearGuideRoute: () => void;
+  onReturnToStart?: () => Promise<void>;
+  onOpenOdometerFullscreen?: () => void;
   plannedRoutes: PlannedRoute[];
   onSavePlannedRoute: (
     route: Omit<PlannedRoute, 'ownerId' | 'synced'>,
@@ -117,12 +134,18 @@ export const OfflineMapView: React.FC<OfflineMapViewProps> = ({
   gpsLat,
   gpsLng,
   gpsAccuracyM,
+  trackerStatus = 'idle',
+  liveSpeedKmh = 0,
+  liveDistanceMeters = 0,
   trackPoints,
   trackColorMode,
   onChangeTrackColorMode,
   guideRoute,
+  guideStatus = null,
   onImportGpxFile,
   onClearGuideRoute,
+  onReturnToStart,
+  onOpenOdometerFullscreen,
   plannedRoutes,
   onSavePlannedRoute,
   onDeletePlannedRoute,
@@ -140,6 +163,7 @@ export const OfflineMapView: React.FC<OfflineMapViewProps> = ({
   onChangeLayerStyle,
   onSelectPhoto,
 }) => {
+  const [returningToStart, setReturningToStart] = useState(false);
   const [vectorStatus, setVectorStatus] = useState<VectorMapStatus>({
     available: false,
     sourceKind: 'none',
@@ -571,8 +595,140 @@ export const OfflineMapView: React.FC<OfflineMapViewProps> = ({
 
   const busy = !!downloadProgress || !!importProgress;
 
+  const handleTriggerReturnToStart = async () => {
+    if (!onReturnToStart || returningToStart) return;
+    setReturningToStart(true);
+    try {
+      await onReturnToStart();
+    } finally {
+      setReturningToStart(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
+      {/* Live Ride Telemetry Bar (shown when GPS recording/paused while viewing Mapa) */}
+      {trackerStatus !== 'idle' && (
+        <div className="rounded-2xl border border-sky-500/40 bg-sky-50/90 dark:bg-sky-950/35 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono tabular-nums">
+            <span className="inline-flex items-center gap-1.5 font-sans font-bold text-sky-900 dark:text-sky-100">
+              <span
+                className={`inline-block w-2 h-2 rounded-full ${
+                  trackerStatus === 'recording' ? 'bg-emerald-500' : 'bg-amber-500'
+                }`}
+              />
+              {trackerStatus === 'recording' ? 'Recorrido en curso' : 'Recorrido en pausa'}
+            </span>
+            <span className="text-slate-700 dark:text-slate-200 font-bold">
+              {liveSpeedKmh.toFixed(1)} km/h
+            </span>
+            <span aria-hidden="true" className="text-slate-400">·</span>
+            <span className="text-sky-700 dark:text-sky-300 font-bold">
+              {formatDistanceKm(liveDistanceMeters)} km
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {!guideRoute && trackPoints.length >= 1 && onReturnToStart && (
+              <button
+                type="button"
+                disabled={returningToStart || gpsLat === null}
+                onClick={() => void handleTriggerReturnToStart()}
+                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-45 whitespace-nowrap"
+              >
+                {returningToStart ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Home className="w-3.5 h-3.5" />
+                )}
+                Volver al inicio
+              </button>
+            )}
+            {onOpenOdometerFullscreen && (
+              <button
+                type="button"
+                onClick={onOpenOdometerFullscreen}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <Gauge className="w-4 h-4" />
+                Odómetro pantalla completa
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Active Turn-by-Turn Guide Banner on Map Tab */}
+      {guideRoute && guideStatus && (
+        <div
+          className={`flex items-center gap-2.5 rounded-2xl border px-4 py-2.5 text-xs ${
+            guideStatus.isOffRoute
+              ? 'border-rose-500/70 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200'
+              : 'border-violet-500/40 bg-violet-50 dark:bg-violet-950/30 text-violet-900 dark:text-violet-100'
+          }`}
+        >
+          <div
+            className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+              guideStatus.isOffRoute
+                ? 'bg-rose-500/15 text-rose-600 dark:text-rose-300'
+                : 'bg-violet-600 text-white'
+            }`}
+          >
+            {guideStatus.isOffRoute ? (
+              <AlertTriangle className="w-4 h-4" />
+            ) : guideStatus.nextTurn ? (
+              (() => {
+                const dir: TurnDirection = guideStatus.nextTurn.direction;
+                if (dir === 'left' || dir === 'slight_left' || dir === 'sharp_left') {
+                  return <CornerUpLeft className="w-4 h-4" />;
+                }
+                if (dir === 'right' || dir === 'slight_right' || dir === 'sharp_right') {
+                  return <CornerUpRight className="w-4 h-4" />;
+                }
+                if (dir === 'uturn' || dir === 'roundabout') {
+                  return <RotateCcw className="w-4 h-4" />;
+                }
+                if (dir === 'arrive') {
+                  return <Flag className="w-4 h-4" />;
+                }
+                return <ArrowUp className="w-4 h-4" />;
+              })()
+            ) : (
+              <Navigation className="w-4 h-4" />
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            {guideStatus.isOffRoute ? (
+              <p className="font-bold truncate">
+                Fuera de ruta ({guideStatus.offRouteMeters} m) · Volvé al trazo
+              </p>
+            ) : guideStatus.nextTurn ? (
+              <p className="font-bold truncate">
+                {guideStatus.nextTurn.distanceMeters >= 1000
+                  ? `En ${(guideStatus.nextTurn.distanceMeters / 1000).toFixed(1)} km`
+                  : guideStatus.nextTurn.distanceMeters <= 30
+                    ? 'Ahora'
+                    : `En ${Math.round(guideStatus.nextTurn.distanceMeters / 10) * 10} m`}{' '}
+                · {guideStatus.nextTurn.instruction}
+              </p>
+            ) : (
+              <p className="font-bold truncate">Guía: {guideRoute.name}</p>
+            )}
+            <p className="text-[11px] font-mono tabular-nums truncate opacity-85">
+              {guideRoute.name} · Faltan {formatDistanceKm(guideStatus.remainingMeters)} km ({guideStatus.progressPct}%)
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClearGuideRoute}
+            aria-label="Quitar ruta guía"
+            className="min-h-[32px] min-w-[32px] rounded-lg hover:bg-black/10 dark:hover:bg-white/10 flex items-center justify-center shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* Map Workspace Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -1225,6 +1381,20 @@ export const OfflineMapView: React.FC<OfflineMapViewProps> = ({
                 >
                   <Compass className="w-4 h-4" />
                 </button>
+
+                {trackerStatus !== 'idle' && onOpenOdometerFullscreen && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMapFullscreen(false);
+                      onOpenOdometerFullscreen();
+                    }}
+                    className="pointer-events-auto inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-xl bg-sky-600 text-white border border-sky-400/60 text-xs font-bold font-mono tabular-nums shadow-lg"
+                  >
+                    <Gauge className="w-4 h-4 shrink-0" />
+                    {liveSpeedKmh.toFixed(1)} km/h
+                  </button>
+                )}
               </div>
             )}
 

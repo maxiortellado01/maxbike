@@ -162,6 +162,7 @@ export default function App() {
   const [loadingVideo, setLoadingVideo] = useState(false);
   const [videoError, setVideoError] = useState<string | null>(null);
   const [autoOpenRecapRideId, setAutoOpenRecapRideId] = useState<string | null>(null);
+  const [isOdometerFullscreen, setIsOdometerFullscreen] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [installedAppInfo, setInstalledAppInfo] = useState<InstalledAppInfo | null>(null);
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateCheckResult | null>(null);
@@ -907,6 +908,7 @@ export default function App() {
     if (openRecapVideo) {
       setAutoOpenRecapRideId(ride.id);
     }
+    setIsOdometerFullscreen(false);
     setActiveTab('history');
   };
 
@@ -1086,8 +1088,6 @@ export default function App() {
             riderPrefs={riderPrefs}
             bikeGarage={bikeGarage}
             onSelectActiveBike={handleSelectActiveBike}
-            customMarkers={customMarkers}
-            onChangeTrackColorMode={handleChangeTrackColorMode}
             overdueMaintenanceCount={overdueMaintenanceCount}
             autoPauseEnabled={tracker.autoPauseEnabled}
             onToggleAutoPause={tracker.setAutoPauseEnabled}
@@ -1101,9 +1101,13 @@ export default function App() {
             onSaveRide={handleSaveFinishedRide}
             weather={weather}
             onOpenWeatherTab={() => setActiveTab('weather')}
+            onOpenMapTab={() => {
+              setIsOdometerFullscreen(false);
+              setActiveTab('map');
+            }}
+            isFullscreen={isOdometerFullscreen}
+            onSetFullscreen={setIsOdometerFullscreen}
             isDark={isDark}
-            offlineOnlyMode={offlineOnlyMode}
-            layerStyle={layerStyle}
             odometerTheme={odometerTheme}
             odometerLayout={odometerLayout}
             totalHistoryDistanceMeters={totalHistoryDistanceMeters}
@@ -1118,12 +1122,21 @@ export default function App() {
             gpsLat={tracker.gps.lat}
             gpsLng={tracker.gps.lng}
             gpsAccuracyM={tracker.gps.accuracyM}
+            trackerStatus={tracker.status}
+            liveSpeedKmh={tracker.gps.speedKmh}
+            liveDistanceMeters={tracker.distanceMeters}
             trackPoints={tracker.trackPoints}
             trackColorMode={riderPrefs.trackColorMode}
             onChangeTrackColorMode={handleChangeTrackColorMode}
             guideRoute={guideRoute}
+            guideStatus={tracker.guideStatus}
             onImportGpxFile={handleImportGpxGuideFile}
             onClearGuideRoute={handleClearGuideRoute}
+            onReturnToStart={handleReturnToStart}
+            onOpenOdometerFullscreen={() => {
+              setActiveTab('odometer');
+              setIsOdometerFullscreen(true);
+            }}
             plannedRoutes={plannedRoutes}
             onSavePlannedRoute={handleSavePlannedRoute}
             onDeletePlannedRoute={handleDeletePlannedRoute}
