@@ -1,6 +1,16 @@
 export type ThemePreference = 'auto' | 'light' | 'dark';
 
-export type OdometerThemeId = 'classic' | 'casio' | 'neon' | 'rally' | 'titanium';
+export type OdometerThemeId =
+  | 'classic'
+  | 'oled_eco'
+  | 'casio'
+  | 'casio_amber'
+  | 'night_red'
+  | 'neon'
+  | 'rally'
+  | 'titanium'
+  | 'garmin_solar'
+  | 'sunset_strava';
 
 export type OdometerMetricId =
   | 'speed'

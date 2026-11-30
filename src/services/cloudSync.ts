@@ -13,6 +13,7 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { normalizeOdometerLayout } from '../data/odometerLayouts';
+import { VALID_ODOMETER_THEMES } from '../data/odometerThemes';
 import type {
   CustomMapMarker,
   CustomMapMarkerCategory,
@@ -41,7 +42,7 @@ import {
 import { downsampleGuidePoints } from './routePlanner';
 import { getNormalizedBikes, sanitizeBikeGarage, sanitizeRiderPrefs } from './riderPrefs';
 
-const VALID_ODO_THEMES: OdometerThemeId[] = ['classic', 'casio', 'neon', 'rally', 'titanium'];
+const VALID_ODO_THEMES: OdometerThemeId[] = VALID_ODOMETER_THEMES;
 const SETTINGS_DOC_ID = 'preferences';
 
 function sanitizeId(raw: string): string {

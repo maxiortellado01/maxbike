@@ -286,7 +286,7 @@
         },
         "odometerTheme": {
           "type": "string",
-          "enum": ["classic", "casio", "neon", "rally", "titanium"],
+          "enum": ["classic", "oled_eco", "casio", "casio_amber", "night_red", "neon", "rally", "titanium", "garmin_solar", "sunset_strava"],
           "description": "Selected visual odometer cockpit theme"
         },
         "batterySaverMode": {

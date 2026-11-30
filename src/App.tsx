@@ -12,6 +12,7 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { SettingsView } from './components/SettingsView';
 import { WeatherView } from './components/WeatherView';
 import { DEFAULT_ODOMETER_LAYOUT, normalizeOdometerLayout } from './data/odometerLayouts';
+import { VALID_ODOMETER_THEMES } from './data/odometerThemes';
 import {
   formatAuthErrorEs,
   googleLogout,
@@ -82,6 +83,12 @@ import {
   syncGarageWithBikes,
 } from './services/riderPrefs';
 import { fetchRealtimeWeather } from './services/weatherService';
+import {
+  loadWallpaperConfig,
+  resolveWallpaperImageUrl,
+  saveWallpaperConfig,
+  type WallpaperConfig,
+} from './services/wallpaperStore';
 import type {
   AppTab,
   BikeGarageConfig,
@@ -104,7 +111,7 @@ import type {
 const ODO_THEME_STORAGE_KEY = 'maxbike_odo_theme';
 const ODO_LAYOUT_STORAGE_KEY = 'maxbike_odo_layout';
 const BATTERY_SAVER_STORAGE_KEY = 'maxbike_battery_saver';
-const VALID_ODO_THEMES: OdometerThemeId[] = ['classic', 'casio', 'neon', 'rally', 'titanium'];
+const VALID_ODO_THEMES: OdometerThemeId[] = VALID_ODOMETER_THEMES;
 
 function readInitialOdoTheme(): OdometerThemeId {
   try {
@@ -154,6 +161,7 @@ export default function App() {
   const [riderPrefs, setRiderPrefs] = useState<RiderPreferences>(loadRiderPrefs);
   const [bikeGarage, setBikeGarage] = useState<BikeGarageConfig>(() => loadBikeGarage(0));
   const [guideRoute, setGuideRoute] = useState<GuideRoute | null>(loadActiveGuideRoute);
+  const [wallpaper, setWallpaper] = useState<WallpaperConfig>(loadWallpaperConfig);
 
   const [weather, setWeather] = useState<WeatherSnapshot | null>(null);
   const [weatherLoading, setWeatherLoading] = useState(false);
@@ -207,6 +215,24 @@ export default function App() {
       setToastMsg((curr) => (curr === msg ? null : curr));
     }, 4500);
   }, []);
+
+  const handleChangeWallpaper = useCallback(
+    (next: WallpaperConfig, notifyMsg?: string) => {
+      const saved = saveWallpaperConfig(next);
+      if (!saved && next.source === 'custom') {
+        showToast('La imagen es demasiado pesada para guardarse localmente. Probá con otra foto.');
+        return;
+      }
+      setWallpaper(next);
+      if (notifyMsg) {
+        showToast(notifyMsg);
+      }
+    },
+    [showToast]
+  );
+
+  const activeWallpaperUrl = resolveWallpaperImageUrl(wallpaper);
+  const showGlobalWallpaper = Boolean(activeWallpaperUrl && wallpaper.scope === 'all');
 
   const refreshLocalRides = useCallback(async () => {
     const items = await getAllRidesLocal();
@@ -978,7 +1004,28 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F6F7F9] dark:bg-[#090E17] text-slate-900 dark:text-slate-100 transition-colors duration-200">
+    <div
+      className={`relative min-h-screen flex flex-col text-slate-900 dark:text-slate-100 transition-colors duration-200 ${
+        showGlobalWallpaper ? 'bg-slate-950' : 'bg-[#F6F7F9] dark:bg-[#090E17]'
+      }`}
+    >
+      {showGlobalWallpaper && activeWallpaperUrl && (
+        <div className="fixed inset-0 z-0 pointer-events-none overflow-hidden" aria-hidden="true">
+          <img
+            src={activeWallpaperUrl}
+            alt=""
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover scale-105"
+            style={wallpaper.blurPx > 0 ? { filter: `blur(${wallpaper.blurPx}px)` } : undefined}
+          />
+          <div
+            className="absolute inset-0"
+            style={{ backgroundColor: `rgba(9, 14, 23, ${wallpaper.dimPct / 100})` }}
+          />
+        </div>
+      )}
+
+      <div className="relative z-10 flex flex-col flex-1">
       <Header
         activeTab={activeTab}
         onSelectTab={setActiveTab}
@@ -990,7 +1037,13 @@ export default function App() {
       />
 
       {/* Secondary Workspace Controls (Theme Auto/Day/Night, Offline Toggle & PWA Install) */}
-      <div className="border-b border-slate-200/70 dark:border-slate-800/80 bg-white/60 dark:bg-slate-900/40">
+      <div
+        className={`border-b border-slate-200/70 dark:border-slate-800/80 ${
+          showGlobalWallpaper
+            ? 'bg-white/80 dark:bg-slate-950/70 backdrop-blur-md'
+            : 'bg-white/60 dark:bg-slate-900/40'
+        }`}
+      >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <div className="inline-flex items-center rounded-xl bg-slate-200/70 dark:bg-slate-800 p-0.5">
@@ -1109,6 +1162,9 @@ export default function App() {
             onSetFullscreen={setIsOdometerFullscreen}
             isDark={isDark}
             odometerTheme={odometerTheme}
+            onChangeOdometerTheme={handleChangeOdometerTheme}
+            wallpaper={wallpaper}
+            onChangeWallpaper={handleChangeWallpaper}
             odometerLayout={odometerLayout}
             totalHistoryDistanceMeters={totalHistoryDistanceMeters}
             onOpenSettings={() => setActiveTab('settings')}
@@ -1198,6 +1254,8 @@ export default function App() {
           <SettingsView
             odometerTheme={odometerTheme}
             onChangeOdometerTheme={handleChangeOdometerTheme}
+            wallpaper={wallpaper}
+            onChangeWallpaper={handleChangeWallpaper}
             odometerLayout={odometerLayout}
             onChangeOdometerLayout={handleChangeOdometerLayout}
             totalHistoryDistanceMeters={totalHistoryDistanceMeters}
@@ -1326,6 +1384,7 @@ export default function App() {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

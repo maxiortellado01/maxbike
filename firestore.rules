@@ -204,7 +204,7 @@ service cloud.firestore {
         && data.clientUpdatedAtMs is number
         && data.clientUpdatedAtMs >= 0
         && data.odometerTheme is string
-        && data.odometerTheme in ['classic', 'casio', 'neon', 'rally', 'titanium']
+        && data.odometerTheme in ['classic', 'oled_eco', 'casio', 'casio_amber', 'night_red', 'neon', 'rally', 'titanium', 'garmin_solar', 'sunset_strava']
         && data.batterySaverMode is bool
         && isValidOdometerLayout(data.odometerLayout)
         && isValidRiderPrefs(data.riderPrefs)

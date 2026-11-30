@@ -11,6 +11,7 @@ import {
   Film,
   Flag,
   Home,
+  Image as ImageIcon,
   Lightbulb,
   Loader2,
   Lock,
@@ -38,7 +39,7 @@ import {
 } from 'lucide-react';
 import { ARGENTINA_REGIONS, detectProvinceFromCoords } from '../data/argentinaRegions';
 import { ODOMETER_METRICS_MAP } from '../data/odometerLayouts';
-import { getOdometerThemeName } from '../data/odometerThemes';
+import { getOdometerThemeName, ODOMETER_THEMES } from '../data/odometerThemes';
 import type { LiveGpsState, TrackerStatus } from '../hooks/useRideTracker';
 import {
   computeBearingDeg,
@@ -50,6 +51,12 @@ import {
 } from '../services/geoMath';
 import { getActiveBike, getNormalizedBikes, RIDE_TERRAIN_OPTIONS } from '../services/riderPrefs';
 import { formatMinutesSpan, getSolarDaylightStatus } from '../services/solarCalc';
+import {
+  processCustomWallpaperFile,
+  resolveWallpaperImageUrl,
+  WALLPAPER_PRESETS,
+  type WallpaperConfig,
+} from '../services/wallpaperStore';
 import type {
   BikeGarageConfig,
   GuideNavigationStatus,
@@ -122,6 +129,9 @@ interface OdometerCockpitProps {
   onSetFullscreen: (v: boolean) => void;
   isDark: boolean;
   odometerTheme: OdometerThemeId;
+  onChangeOdometerTheme?: (theme: OdometerThemeId) => void;
+  wallpaper?: WallpaperConfig;
+  onChangeWallpaper?: (next: WallpaperConfig, notifyMsg?: string) => void;
   odometerLayout: OdometerLayoutConfig;
   totalHistoryDistanceMeters: number;
   onOpenSettings?: () => void;
@@ -170,6 +180,9 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
   onSetFullscreen,
   isDark,
   odometerTheme,
+  onChangeOdometerTheme,
+  wallpaper,
+  onChangeWallpaper,
   odometerLayout,
   totalHistoryDistanceMeters,
   onOpenSettings,
@@ -177,12 +190,16 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const gpxInputRef = useRef<HTMLInputElement | null>(null);
+  const wallpaperInputRef = useRef<HTMLInputElement | null>(null);
   const [pendingPhotoFile, setPendingPhotoFile] = useState<File | null>(null);
   const [photoCaption, setPhotoCaption] = useState('');
   const [savingPhoto, setSavingPhoto] = useState(false);
 
   const [showSaveModal, setShowSaveModal] = useState(false);
   const [showSosModal, setShowSosModal] = useState(false);
+  const [showThemePicker, setShowThemePicker] = useState(false);
+  const [pickerTab, setPickerTab] = useState<'theme' | 'wallpaper'>('theme');
+  const [loadingWallpaper, setLoadingWallpaper] = useState(false);
   const [rideTitle, setRideTitle] = useState('');
   const [rideRegion, setRideRegion] = useState('Argentina');
   const [rideTerrainTag, setRideTerrainTag] = useState<RideTerrainTag>('ruta');
@@ -208,7 +225,7 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape' && !showSaveModal && !pendingPhotoFile && !showSosModal) {
+      if (ev.key === 'Escape' && !showSaveModal && !pendingPhotoFile && !showSosModal && !showThemePicker) {
         onSetFullscreen(false);
       }
     };
@@ -217,7 +234,7 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [isFullscreen, onSetFullscreen, pendingPhotoFile, showSaveModal, showSosModal]);
+  }, [isFullscreen, onSetFullscreen, pendingPhotoFile, showSaveModal, showSosModal, showThemePicker]);
 
   const handleStartRide = () => {
     onStart();
@@ -331,51 +348,121 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
 
   const casioGlow = casioBacklightOverride ?? isDark;
   const isCasio = odometerTheme === 'casio';
+  const isCasioAmber = odometerTheme === 'casio_amber';
+  const isAnyCasio = isCasio || isCasioAmber;
+  const isOledEco = odometerTheme === 'oled_eco';
+  const isNightRed = odometerTheme === 'night_red';
   const isNeon = odometerTheme === 'neon';
   const isRally = odometerTheme === 'rally';
   const isTitanium = odometerTheme === 'titanium';
+  const isGarminSolar = odometerTheme === 'garmin_solar';
+  const isSunset = odometerTheme === 'sunset_strava';
+  const isDarkSurfaceTheme =
+    isAnyCasio || isOledEco || isNightRed || isNeon || isTitanium || isSunset;
 
-  const cardShellClass = isCasio
+  const odoWallpaperUrl = wallpaper ? resolveWallpaperImageUrl(wallpaper) : null;
+  const hasOdoWallpaper = Boolean(odoWallpaperUrl);
+  const wallpaperLightOverride = hasOdoWallpaper && !isDarkSurfaceTheme;
+
+  const cardShellClass = hasOdoWallpaper
+    ? 'relative overflow-hidden rounded-2xl border border-white/20 bg-slate-950 p-5 sm:p-6 text-white shadow-lg'
+    : isCasio
     ? 'odo-casio-bezel rounded-2xl border p-4 sm:p-5 text-slate-200'
-    : isNeon
-      ? 'odo-neon-panel rounded-2xl border p-5 sm:p-6 text-slate-100'
-      : isRally
-        ? 'rounded-2xl border-2 border-slate-900 dark:border-amber-500/70 bg-amber-50 dark:bg-slate-950 p-5 sm:p-6 text-slate-900 dark:text-slate-100'
-        : isTitanium
-          ? 'odo-titanium-panel rounded-2xl border p-5 sm:p-6 text-slate-100'
-          : 'rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6';
+    : isCasioAmber
+      ? 'odo-casio-amber-bezel rounded-2xl border p-4 sm:p-5 text-amber-100'
+      : isOledEco
+        ? 'odo-oled-panel rounded-2xl border p-5 sm:p-6 text-white'
+        : isNightRed
+          ? 'odo-night-red-panel rounded-2xl border p-5 sm:p-6 text-red-500'
+          : isNeon
+            ? 'odo-neon-panel rounded-2xl border p-5 sm:p-6 text-slate-100'
+            : isRally
+              ? 'rounded-2xl border-2 border-slate-900 dark:border-amber-500/70 bg-amber-50 dark:bg-slate-950 p-5 sm:p-6 text-slate-900 dark:text-slate-100'
+              : isTitanium
+                ? 'odo-titanium-panel rounded-2xl border p-5 sm:p-6 text-slate-100'
+                : isGarminSolar
+                  ? 'rounded-2xl border-2 border-sky-600/50 bg-[#f4f8fc] dark:bg-[#0a1524] p-5 sm:p-6 text-slate-900 dark:text-slate-100'
+                  : isSunset
+                    ? 'odo-sunset-panel rounded-2xl border p-5 sm:p-6 text-orange-50'
+                    : 'rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6';
 
-  const fullscreenShellClass = isCasio
+  const fullscreenShellClass = hasOdoWallpaper
+    ? 'bg-slate-950 text-white'
+    : isCasio
     ? 'odo-casio-bezel text-slate-200'
-    : isNeon
-      ? 'odo-neon-panel text-slate-100'
-      : isRally
-        ? 'bg-amber-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100'
-        : isTitanium
-          ? 'odo-titanium-panel text-slate-100'
-          : 'bg-[#F6F7F9] dark:bg-[#090E17] text-slate-900 dark:text-slate-100';
+    : isCasioAmber
+      ? 'odo-casio-amber-bezel text-amber-100'
+      : isOledEco
+        ? 'bg-black text-white'
+        : isNightRed
+          ? 'bg-black text-red-500'
+          : isNeon
+            ? 'odo-neon-panel text-slate-100'
+            : isRally
+              ? 'bg-amber-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100'
+              : isTitanium
+                ? 'odo-titanium-panel text-slate-100'
+                : isGarminSolar
+                  ? 'bg-[#f4f8fc] dark:bg-[#0a1524] text-slate-900 dark:text-slate-100'
+                  : isSunset
+                    ? 'odo-sunset-panel text-orange-50'
+                    : 'bg-[#F6F7F9] dark:bg-[#090E17] text-slate-900 dark:text-slate-100';
 
   const screenBoxClass = isCasio
     ? `${casioGlow ? 'odo-casio-lcd-glow' : 'odo-casio-lcd'} rounded-xl border border-black/40 p-4 ${isFullscreen ? 'flex-1 flex flex-col justify-center my-3 sm:p-6' : 'mt-3'} font-mono`
-    : isFullscreen
-      ? 'flex-1 flex flex-col justify-center py-2'
-      : '';
+    : isCasioAmber
+      ? `${casioGlow ? 'odo-casio-amber-lcd-glow' : 'odo-casio-amber-lcd'} rounded-xl border border-amber-500/25 p-4 ${isFullscreen ? 'flex-1 flex flex-col justify-center my-3 sm:p-6' : 'mt-3'} font-mono`
+      : isFullscreen
+        ? 'flex-1 flex flex-col justify-center py-2'
+        : '';
 
-  const metaTextClass = isCasio
+  const metaTextClass = wallpaperLightOverride
+    ? 'text-slate-200'
+    : isCasio
     ? 'text-slate-300'
-    : isNeon
-      ? 'text-cyan-300/80'
-      : isRally
-        ? 'text-amber-900/80 dark:text-amber-300/85'
-        : isTitanium
-          ? 'text-slate-400'
-          : 'text-slate-500 dark:text-slate-400';
+    : isCasioAmber
+      ? 'text-amber-300/80'
+      : isOledEco
+        ? 'text-neutral-400'
+        : isNightRed
+          ? 'text-red-500/75'
+          : isNeon
+            ? 'text-cyan-300/80'
+            : isRally
+              ? 'text-amber-900/80 dark:text-amber-300/85'
+              : isTitanium
+                ? 'text-slate-400'
+                : isGarminSolar
+                  ? 'text-blue-900/75 dark:text-sky-300/80'
+                  : isSunset
+                    ? 'text-orange-200/75'
+                    : 'text-slate-500 dark:text-slate-400';
 
   const smallToggleClass = (active: boolean) => {
+    if (wallpaperLightOverride) {
+      return active
+        ? 'border-sky-400/70 bg-sky-500/25 text-white backdrop-blur-sm'
+        : 'border-white/25 bg-black/35 text-slate-100 backdrop-blur-sm hover:bg-black/50';
+    }
     if (isCasio) {
       return active
         ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
         : 'border-slate-600 bg-slate-800/70 text-slate-300';
+    }
+    if (isCasioAmber) {
+      return active
+        ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
+        : 'border-neutral-700 bg-neutral-900/80 text-amber-200/70';
+    }
+    if (isOledEco) {
+      return active
+        ? 'border-emerald-500/50 bg-emerald-950/50 text-emerald-400'
+        : 'border-neutral-800 bg-black text-neutral-400';
+    }
+    if (isNightRed) {
+      return active
+        ? 'border-red-600/60 bg-red-950/40 text-red-400'
+        : 'border-red-950 bg-black text-red-700';
     }
     if (isNeon) {
       return active
@@ -392,90 +479,198 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
         ? 'border-lime-400/60 bg-lime-500/15 text-lime-300'
         : 'border-slate-700 bg-slate-900/70 text-slate-400';
     }
+    if (isGarminSolar) {
+      return active
+        ? 'border-blue-600/50 bg-blue-500/15 text-blue-700 dark:text-sky-300'
+        : 'border-sky-200 dark:border-sky-900/70 text-slate-600 dark:text-slate-400';
+    }
+    if (isSunset) {
+      return active
+        ? 'border-orange-400/65 bg-orange-500/20 text-orange-200'
+        : 'border-orange-950/90 bg-black/40 text-orange-200/65';
+    }
     return active
       ? 'border-sky-500/40 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300'
       : 'border-slate-200 dark:border-slate-700 text-slate-500';
   };
 
-  const heroDividerClass = isCasio
+  const heroDividerClass = wallpaperLightOverride
+    ? 'border-white/20'
+    : isCasio
     ? 'border-[#162718]/25'
-    : isNeon
-      ? 'border-cyan-500/25'
-      : isRally
-        ? 'border-amber-300/80 dark:border-slate-800'
-        : isTitanium
-          ? 'border-slate-700/80'
-          : 'border-slate-100 dark:border-slate-800';
+    : isCasioAmber
+      ? 'border-amber-500/25'
+      : isOledEco
+        ? 'border-neutral-900'
+        : isNightRed
+          ? 'border-red-950/80'
+          : isNeon
+            ? 'border-cyan-500/25'
+            : isRally
+              ? 'border-amber-300/80 dark:border-slate-800'
+              : isTitanium
+                ? 'border-slate-700/80'
+                : isGarminSolar
+                  ? 'border-sky-200 dark:border-sky-900/60'
+                  : isSunset
+                    ? 'border-orange-500/25'
+                    : 'border-slate-100 dark:border-slate-800';
 
-  const labelClass = isCasio
+  const labelClass = wallpaperLightOverride
+    ? 'text-xs font-semibold uppercase tracking-wide text-slate-200/90'
+    : isCasio
     ? 'text-[11px] font-bold uppercase tracking-wider text-[#1c321e]'
-    : isNeon
-      ? 'text-[11px] font-mono uppercase tracking-wider text-cyan-300/75'
-      : isRally
-        ? 'text-[11px] font-mono font-bold uppercase tracking-wide text-amber-900/80 dark:text-amber-400/80'
-        : isTitanium
-          ? 'text-[11px] font-mono uppercase tracking-wider text-slate-400'
-          : 'text-xs font-semibold text-slate-500 dark:text-slate-400';
+    : isCasioAmber
+      ? 'text-[11px] font-bold uppercase tracking-wider text-amber-400/80'
+      : isOledEco
+        ? 'text-[11px] font-mono uppercase tracking-wider text-neutral-500'
+        : isNightRed
+          ? 'text-[11px] font-mono uppercase tracking-wider text-red-700'
+          : isNeon
+            ? 'text-[11px] font-mono uppercase tracking-wider text-cyan-300/75'
+            : isRally
+              ? 'text-[11px] font-mono font-bold uppercase tracking-wide text-amber-900/80 dark:text-amber-400/80'
+              : isTitanium
+                ? 'text-[11px] font-mono uppercase tracking-wider text-slate-400'
+                : isGarminSolar
+                  ? 'text-[11px] font-mono font-bold uppercase tracking-wide text-blue-800/75 dark:text-sky-400/80'
+                  : isSunset
+                    ? 'text-[11px] font-mono uppercase tracking-wider text-orange-300/75'
+                    : 'text-xs font-semibold text-slate-500 dark:text-slate-400';
 
-  const speedClass = isCasio
+  const speedClass = wallpaperLightOverride
+    ? 'font-display text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.45)]'
+    : isCasio
     ? 'font-mono text-5xl sm:text-6xl font-black tabular-nums odo-casio-digit'
-    : isNeon
-      ? 'font-mono text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums odo-neon-cyan'
-      : isRally
-        ? 'font-mono text-5xl sm:text-6xl font-black tracking-tight tabular-nums text-slate-950 dark:text-white'
-        : isTitanium
-          ? 'font-display text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums text-white'
-          : 'font-display text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums text-slate-900 dark:text-white';
+    : isCasioAmber
+      ? 'font-mono text-5xl sm:text-6xl font-black tabular-nums odo-casio-amber-digit'
+      : isOledEco
+        ? 'font-mono text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums text-white'
+        : isNightRed
+          ? 'font-mono text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums text-red-500'
+          : isNeon
+            ? 'font-mono text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums odo-neon-cyan'
+            : isRally
+              ? 'font-mono text-5xl sm:text-6xl font-black tracking-tight tabular-nums text-slate-950 dark:text-white'
+              : isTitanium
+                ? 'font-display text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums text-white'
+                : isGarminSolar
+                  ? 'font-mono text-5xl sm:text-6xl font-black tracking-tight tabular-nums text-blue-700 dark:text-sky-300'
+                  : isSunset
+                    ? 'font-display text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums text-orange-400'
+                    : 'font-display text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums text-slate-900 dark:text-white';
 
-  const distanceClass = isCasio
+  const distanceClass = wallpaperLightOverride
+    ? isRally
+      ? 'font-mono text-5xl sm:text-6xl font-black tracking-tight tabular-nums text-amber-400 drop-shadow-[0_2px_10px_rgba(0,0,0,0.45)]'
+      : isGarminSolar
+        ? 'font-mono text-5xl sm:text-6xl font-black tracking-tight tabular-nums text-orange-400 drop-shadow-[0_2px_10px_rgba(0,0,0,0.45)]'
+        : 'font-display text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums text-sky-300 drop-shadow-[0_2px_10px_rgba(0,0,0,0.45)]'
+    : isCasio
     ? 'font-mono text-5xl sm:text-6xl font-black tabular-nums odo-casio-digit'
-    : isNeon
-      ? 'font-mono text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums odo-neon-pink'
-      : isRally
-        ? 'font-mono text-5xl sm:text-6xl font-black tracking-tight tabular-nums text-orange-600 dark:text-amber-400'
-        : isTitanium
-          ? 'font-display text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums text-lime-400'
-          : 'font-display text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums text-sky-600 dark:text-sky-400';
+    : isCasioAmber
+      ? 'font-mono text-5xl sm:text-6xl font-black tabular-nums odo-casio-amber-digit'
+      : isOledEco
+        ? 'font-mono text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums text-emerald-400'
+        : isNightRed
+          ? 'font-mono text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums text-red-400/90'
+          : isNeon
+            ? 'font-mono text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums odo-neon-pink'
+            : isRally
+              ? 'font-mono text-5xl sm:text-6xl font-black tracking-tight tabular-nums text-orange-600 dark:text-amber-400'
+              : isTitanium
+                ? 'font-display text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums text-lime-400'
+                : isGarminSolar
+                  ? 'font-mono text-5xl sm:text-6xl font-black tracking-tight tabular-nums text-orange-600 dark:text-orange-400'
+                  : isSunset
+                    ? 'font-display text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums text-amber-300'
+                    : 'font-display text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums text-sky-600 dark:text-sky-400';
 
-  const unitClass = isCasio
+  const unitClass = wallpaperLightOverride
+    ? 'text-sm font-semibold text-slate-200/85'
+    : isCasio
     ? 'text-xs font-bold uppercase text-[#1c321e]'
-    : isNeon
-      ? 'text-xs font-mono font-semibold text-cyan-200/70'
-      : isRally
-        ? 'text-xs font-mono font-bold text-amber-900/70 dark:text-slate-400'
-        : isTitanium
-          ? 'text-xs font-mono font-semibold text-slate-400'
-          : 'text-sm font-semibold text-slate-500 dark:text-slate-400';
+    : isCasioAmber
+      ? 'text-xs font-bold uppercase text-amber-400/75'
+      : isOledEco
+        ? 'text-xs font-mono font-semibold text-neutral-500'
+        : isNightRed
+          ? 'text-xs font-mono font-semibold text-red-700'
+          : isNeon
+            ? 'text-xs font-mono font-semibold text-cyan-200/70'
+            : isRally
+              ? 'text-xs font-mono font-bold text-amber-900/70 dark:text-slate-400'
+              : isTitanium
+                ? 'text-xs font-mono font-semibold text-slate-400'
+                : isGarminSolar
+                  ? 'text-xs font-mono font-bold text-blue-800/70 dark:text-sky-400/70'
+                  : isSunset
+                    ? 'text-xs font-mono font-semibold text-orange-200/70'
+                    : 'text-sm font-semibold text-slate-500 dark:text-slate-400';
 
-  const statLabelClass = isCasio
+  const statLabelClass = wallpaperLightOverride
+    ? 'text-xs font-medium text-slate-200/85'
+    : isCasio
     ? 'text-[10px] font-bold uppercase tracking-wider text-[#1e3521]'
-    : isNeon
-      ? 'text-[11px] font-mono text-slate-400'
-      : isRally
-        ? 'text-[11px] font-mono font-bold uppercase text-amber-900/75 dark:text-slate-400'
-        : isTitanium
-          ? 'text-[11px] font-mono text-slate-400'
-          : 'text-xs text-slate-500 dark:text-slate-400';
+    : isCasioAmber
+      ? 'text-[10px] font-bold uppercase tracking-wider text-amber-400/70'
+      : isOledEco
+        ? 'text-[11px] font-mono text-neutral-500'
+        : isNightRed
+          ? 'text-[11px] font-mono text-red-800'
+          : isNeon
+            ? 'text-[11px] font-mono text-slate-400'
+            : isRally
+              ? 'text-[11px] font-mono font-bold uppercase text-amber-900/75 dark:text-slate-400'
+              : isTitanium
+                ? 'text-[11px] font-mono text-slate-400'
+                : isGarminSolar
+                  ? 'text-[11px] font-mono font-bold uppercase text-slate-600 dark:text-sky-300/70'
+                  : isSunset
+                    ? 'text-[11px] font-mono text-orange-200/65'
+                    : 'text-xs text-slate-500 dark:text-slate-400';
 
-  const statValueClass = isCasio
+  const statValueClass = wallpaperLightOverride
+    ? 'mt-0.5 text-lg sm:text-xl font-bold font-mono tabular-nums text-white drop-shadow-[0_1px_6px_rgba(0,0,0,0.45)]'
+    : isCasio
     ? 'mt-0.5 text-lg sm:text-xl font-extrabold font-mono tabular-nums odo-casio-digit'
-    : isNeon
-      ? 'mt-0.5 text-lg sm:text-xl font-bold font-mono tabular-nums text-white'
-      : isRally
-        ? 'mt-0.5 text-lg sm:text-xl font-black font-mono tabular-nums text-slate-950 dark:text-white'
-        : isTitanium
-          ? 'mt-0.5 text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-100'
-          : 'mt-0.5 text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-white';
+    : isCasioAmber
+      ? 'mt-0.5 text-lg sm:text-xl font-extrabold font-mono tabular-nums odo-casio-amber-digit'
+      : isOledEco
+        ? 'mt-0.5 text-lg sm:text-xl font-bold font-mono tabular-nums text-neutral-100'
+        : isNightRed
+          ? 'mt-0.5 text-lg sm:text-xl font-bold font-mono tabular-nums text-red-500'
+          : isNeon
+            ? 'mt-0.5 text-lg sm:text-xl font-bold font-mono tabular-nums text-white'
+            : isRally
+              ? 'mt-0.5 text-lg sm:text-xl font-black font-mono tabular-nums text-slate-950 dark:text-white'
+              : isTitanium
+                ? 'mt-0.5 text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-100'
+                : isGarminSolar
+                  ? 'mt-0.5 text-lg sm:text-xl font-black font-mono tabular-nums text-slate-900 dark:text-white'
+                  : isSunset
+                    ? 'mt-0.5 text-lg sm:text-xl font-bold font-mono tabular-nums text-orange-50'
+                    : 'mt-0.5 text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-white';
 
   const primaryStartBtnClass = isCasio
     ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
-    : isNeon
-      ? 'bg-cyan-500 hover:bg-cyan-400 text-slate-950 shadow-[0_0_20px_rgba(34,211,238,0.35)]'
-      : isRally
-        ? 'bg-orange-600 hover:bg-orange-700 text-white'
-        : isTitanium
-          ? 'bg-lime-400 hover:bg-lime-300 text-slate-950'
-          : 'bg-sky-600 hover:bg-sky-700 text-white';
+    : isCasioAmber
+      ? 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+      : isOledEco
+        ? 'bg-emerald-600 hover:bg-emerald-500 text-black'
+        : isNightRed
+          ? 'bg-red-700 hover:bg-red-600 text-black'
+          : isNeon
+            ? 'bg-cyan-500 hover:bg-cyan-400 text-slate-950 shadow-[0_0_20px_rgba(34,211,238,0.35)]'
+            : isRally
+              ? 'bg-orange-600 hover:bg-orange-700 text-white'
+              : isTitanium
+                ? 'bg-lime-400 hover:bg-lime-300 text-slate-950'
+                : isGarminSolar
+                  ? 'bg-blue-600 hover:bg-blue-700 text-white'
+                  : isSunset
+                    ? 'bg-orange-500 hover:bg-orange-400 text-slate-950'
+                    : 'bg-sky-600 hover:bg-sky-700 text-white';
 
   const lifetimeMeters =
     (odometerLayout.baseTotalKm || 0) * 1000 + totalHistoryDistanceMeters + distanceMeters;
@@ -493,7 +688,7 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
 
   const getMetricDisplay = (id: OdometerMetricId): { label: string; value: string; unit: string } => {
     const meta = ODOMETER_METRICS_MAP[id];
-    const label = isCasio ? meta.casioLabel : meta.label;
+    const label = isAnyCasio ? meta.casioLabel : meta.label;
     switch (id) {
       case 'speed':
         return { label, value: gps.speedKmh.toFixed(1), unit: 'km/h' };
@@ -644,7 +839,25 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
               : `lg:col-span-7 flex flex-col justify-between ${cardShellClass}`
           }
         >
-          <div className={isFullscreen ? 'flex-1 flex flex-col max-w-4xl w-full mx-auto' : ''}>
+          {hasOdoWallpaper && odoWallpaperUrl && wallpaper && (
+            <div className="absolute inset-0 z-0 pointer-events-none overflow-hidden" aria-hidden="true">
+              <img
+                src={odoWallpaperUrl}
+                alt=""
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover scale-105"
+                style={wallpaper.blurPx > 0 ? { filter: `blur(${wallpaper.blurPx}px)` } : undefined}
+              />
+              <div
+                className="absolute inset-0"
+                style={{
+                  backgroundColor: `rgba(9, 14, 23, ${Math.min(0.88, (wallpaper.dimPct + (isFullscreen ? 4 : 6)) / 100)})`,
+                }}
+              />
+            </div>
+          )}
+
+          <div className={`relative z-10 ${isFullscreen ? 'flex-1 flex flex-col max-w-4xl w-full mx-auto' : ''}`}>
             {/* Telemetry Meta Line (Zero-Pill) */}
             <div className={`flex flex-wrap items-center justify-between gap-2 text-xs ${metaTextClass}`}>
               <div className="flex items-center gap-2 font-mono tabular-nums">
@@ -691,12 +904,12 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
-                {isCasio && (
+                {isAnyCasio && (
                   <button
                     type="button"
                     onClick={() => setCasioBacklightOverride((prev) => !(prev ?? isDark))}
-                    title="Luz trasera EL Casio"
-                    aria-label="Luz trasera EL Casio"
+                    title={isCasioAmber ? 'Luz trasera Ámbar G-Shock' : 'Luz trasera EL Casio'}
+                    aria-label={isCasioAmber ? 'Luz trasera Ámbar G-Shock' : 'Luz trasera EL Casio'}
                     className={`min-h-[36px] px-2.5 rounded-lg text-[11px] font-semibold border inline-flex items-center gap-1 transition-colors whitespace-nowrap ${smallToggleClass(
                       casioGlow
                     )}`}
@@ -759,12 +972,18 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
                     {riderPrefs.voiceIntervalKm}k
                   </span>
                 )}
-                {!isFullscreen && onOpenSettings && (
+                {(onChangeOdometerTheme || onOpenSettings) && (
                   <button
                     type="button"
-                    onClick={onOpenSettings}
-                    title={`Tema actual: ${getOdometerThemeName(odometerTheme)}. Cambiar aspecto`}
-                    aria-label="Cambiar tema del odómetro"
+                    onClick={() => {
+                      if (onChangeOdometerTheme) {
+                        setShowThemePicker(true);
+                      } else {
+                        onOpenSettings?.();
+                      }
+                    }}
+                    title={`Tema actual: ${getOdometerThemeName(odometerTheme)}. Cambiar interfaz`}
+                    aria-label="Cambiar interfaz del odómetro"
                     className={`min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg border transition-colors ${smallToggleClass(
                       false
                     )}`}
@@ -946,8 +1165,8 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
                       value={activeBike.id}
                       onChange={(e) => onSelectActiveBike(e.target.value)}
                       className={`min-h-[30px] px-2 rounded-lg border text-[11px] font-semibold ${
-                        isCasio || isNeon || isTitanium
-                          ? 'border-slate-600 bg-slate-800 text-slate-100'
+                        isDarkSurfaceTheme
+                          ? 'border-neutral-700 bg-neutral-900 text-slate-100'
                           : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100'
                       }`}
                     >
@@ -962,10 +1181,14 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
               </div>
             )}
 
-            {isCasio && (
-              <div className="mt-2.5 flex items-center justify-between text-[10px] font-mono uppercase tracking-widest text-slate-400 px-1">
-                <span>MAXBIKE CHRONO · WATER RESIST</span>
-                <span>ILLUMINATOR</span>
+            {isAnyCasio && (
+              <div
+                className={`mt-2.5 flex items-center justify-between text-[10px] font-mono uppercase tracking-widest px-1 ${
+                  isCasioAmber ? 'text-amber-400/70' : 'text-slate-400'
+                }`}
+              >
+                <span>{isCasioAmber ? 'MAXBIKE G-CHRONO · SHOCK RESIST' : 'MAXBIKE CHRONO · WATER RESIST'}</span>
+                <span>{isCasioAmber ? 'AMBER EL' : 'ILLUMINATOR'}</span>
               </div>
             )}
 
@@ -973,7 +1196,7 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
             <div className={screenBoxClass}>
               {/* Dominant Hero Readout (1 or 2 user-configured primary metrics) */}
               <div
-                className={`${isCasio || isFullscreen ? '' : 'mt-5'} grid ${
+                className={`${isAnyCasio || isFullscreen ? '' : 'mt-5'} grid ${
                   isSingleHero
                     ? 'grid-cols-1'
                     : isFullscreen
@@ -1035,13 +1258,23 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
                               className={`w-3.5 h-3.5 shrink-0 ${
                                 isCasio
                                   ? 'text-[#132115]'
-                                  : isNeon
-                                    ? 'text-cyan-400'
-                                    : isRally
-                                      ? 'text-orange-600 dark:text-amber-400'
-                                      : isTitanium
-                                        ? 'text-lime-400'
-                                        : 'text-sky-600 dark:text-sky-400'
+                                  : isCasioAmber
+                                    ? 'text-amber-400'
+                                    : isOledEco
+                                      ? 'text-emerald-400'
+                                      : isNightRed
+                                        ? 'text-red-500'
+                                        : isNeon
+                                          ? 'text-cyan-400'
+                                          : isRally
+                                            ? 'text-orange-600 dark:text-amber-400'
+                                            : isTitanium
+                                              ? 'text-lime-400'
+                                              : isGarminSolar
+                                                ? 'text-blue-600 dark:text-sky-400'
+                                                : isSunset
+                                                  ? 'text-orange-400'
+                                                  : 'text-sky-600 dark:text-sky-400'
                               }`}
                             />
                           )}
@@ -1074,7 +1307,7 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
               <div className={`${isFullscreen ? 'mt-3 pt-3' : 'mt-5 pt-4'} border-t ${heroDividerClass}`}>
                 <p
                   className={`text-xs font-semibold mb-2 ${
-                    isCasio || isNeon || isTitanium ? 'text-slate-200' : 'text-slate-600 dark:text-slate-300'
+                    isDarkSurfaceTheme ? 'text-slate-200' : 'text-slate-600 dark:text-slate-300'
                   }`}
                 >
                   Fotos y videos geolocalizados ({photos.length})
@@ -1168,8 +1401,8 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
                   className={`col-span-3 ${
                     isFullscreen ? 'min-h-[56px]' : 'min-h-[50px]'
                   } rounded-2xl border font-semibold text-xs flex flex-col items-center justify-center gap-0.5 transition-colors ${
-                    isCasio || isNeon || isTitanium
-                      ? 'border-slate-600 bg-slate-800/90 text-slate-100 hover:bg-slate-700'
+                    isDarkSurfaceTheme
+                      ? 'border-neutral-700 bg-neutral-900/90 text-slate-100 hover:bg-neutral-800'
                       : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700'
                   }`}
                 >
@@ -1588,6 +1821,287 @@ export const OdometerCockpit: React.FC<OdometerCockpitProps> = ({
           onOpenSettings={() => onOpenSettings?.()}
           onClose={() => setShowSosModal(false)}
         />
+      )}
+
+      {/* Quick In-Cockpit Odometer Theme & Wallpaper Picker */}
+      {showThemePicker && onChangeOdometerTheme && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-sm p-3 sm:p-4"
+          onClick={() => setShowThemePicker(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-3.5 shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Palette className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+                  Personalizar Odómetro
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Cambiá el tema visual o elegí un fondo de pantalla al instante.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowThemePicker(false)}
+                aria-label="Cerrar selector de temas"
+                className="min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {wallpaper && onChangeWallpaper && (
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setPickerTab('theme')}
+                  className={`min-h-[40px] rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                    pickerTab === 'theme'
+                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <Palette className="w-3.5 h-3.5" />
+                  Temas
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPickerTab('wallpaper')}
+                  className={`min-h-[40px] rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                    pickerTab === 'wallpaper'
+                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <ImageIcon className="w-3.5 h-3.5" />
+                  Fondo de pantalla
+                </button>
+              </div>
+            )}
+
+            {pickerTab === 'theme' || !wallpaper || !onChangeWallpaper ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {ODOMETER_THEMES.map((t) => {
+                  const active = odometerTheme === t.id;
+                  const swatchStyle =
+                    t.id === 'oled_eco'
+                      ? 'bg-black border-neutral-700 text-emerald-400'
+                      : t.id === 'casio'
+                        ? 'odo-casio-lcd border-slate-700 text-[#132115]'
+                        : t.id === 'casio_amber'
+                          ? 'odo-casio-amber-lcd-glow border-amber-500/40 text-amber-400'
+                          : t.id === 'night_red'
+                            ? 'bg-black border-red-900 text-red-500'
+                            : t.id === 'neon'
+                              ? 'odo-neon-panel border-cyan-500/50 text-cyan-300'
+                              : t.id === 'rally'
+                                ? 'bg-amber-50 dark:bg-slate-950 border-orange-500/70 text-orange-600 dark:text-amber-400'
+                                : t.id === 'titanium'
+                                  ? 'odo-titanium-panel border-slate-600 text-lime-400'
+                                  : t.id === 'garmin_solar'
+                                    ? 'bg-[#f4f8fc] dark:bg-[#0a1524] border-sky-500/60 text-blue-600 dark:text-sky-300'
+                                    : t.id === 'sunset_strava'
+                                      ? 'odo-sunset-panel border-orange-500/50 text-orange-400'
+                                      : 'bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-600 text-sky-600 dark:text-sky-400';
+
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => onChangeOdometerTheme(t.id)}
+                      className={`min-h-[56px] text-left rounded-xl border p-2.5 flex items-center gap-3 transition-all ${
+                        active
+                          ? 'border-sky-500 ring-2 ring-sky-500/25 bg-sky-50/50 dark:bg-sky-950/30'
+                          : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                      }`}
+                    >
+                      <div
+                        className={`w-12 h-10 rounded-lg border flex items-center justify-center font-mono text-xs font-black tabular-nums shrink-0 ${swatchStyle}`}
+                      >
+                        28.4
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                            {t.name}
+                          </span>
+                          {active && <Check className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />}
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {t.badge}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <input
+                  ref={wallpaperInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    setLoadingWallpaper(true);
+                    try {
+                      const dataUrl = await processCustomWallpaperFile(file);
+                      onChangeWallpaper(
+                        { ...wallpaper, source: 'custom', customDataUrl: dataUrl },
+                        'Fondo de pantalla actualizado.'
+                      );
+                    } finally {
+                      setLoadingWallpaper(false);
+                    }
+                  }}
+                />
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={loadingWallpaper}
+                    onClick={() => wallpaperInputRef.current?.click()}
+                    className="flex-1 min-h-[44px] px-3 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50"
+                  >
+                    <Upload className="w-4 h-4" />
+                    {loadingWallpaper ? 'Cargando foto...' : 'Elegir foto de tu galería'}
+                  </button>
+                  {wallpaper.source !== 'none' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChangeWallpaper(
+                          { ...wallpaper, source: 'none' },
+                          'Fondo de pantalla quitado.'
+                        )
+                      }
+                      className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                    >
+                      Quitar
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  {WALLPAPER_PRESETS.map((preset) => {
+                    const active = wallpaper.source === 'preset' && wallpaper.presetId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() =>
+                          onChangeWallpaper(
+                            { ...wallpaper, source: 'preset', presetId: preset.id },
+                            `Fondo aplicado: ${preset.name}`
+                          )
+                        }
+                        className={`group relative h-24 rounded-xl overflow-hidden border text-left transition-all ${
+                          active
+                            ? 'border-sky-500 ring-2 ring-sky-500/35'
+                            : 'border-slate-200 dark:border-slate-700'
+                        }`}
+                        style={{ background: preset.fallbackGradient }}
+                      >
+                        <img
+                          src={preset.imageUrl}
+                          alt={preset.name}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent p-2 flex flex-col justify-end">
+                          <span className="text-[11px] font-bold text-white leading-tight">
+                            {preset.name}
+                          </span>
+                        </div>
+                        {active && (
+                          <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-sky-500 text-white flex items-center justify-center">
+                            <Check className="w-3 h-3" />
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {wallpaper.source !== 'none' && (
+                  <div className="space-y-2.5 pt-1 border-t border-slate-100 dark:border-slate-800">
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onChangeWallpaper({ ...wallpaper, scope: 'all' })}
+                        className={`min-h-[38px] rounded-xl border text-xs font-bold ${
+                          wallpaper.scope === 'all'
+                            ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/35 text-sky-700 dark:text-sky-300'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        Toda la app
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onChangeWallpaper({ ...wallpaper, scope: 'odometer' })}
+                        className={`min-h-[38px] rounded-xl border text-xs font-bold ${
+                          wallpaper.scope === 'odometer'
+                            ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/35 text-sky-700 dark:text-sky-300'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        Solo odómetro
+                      </button>
+                    </div>
+
+                    <label className="block space-y-1">
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        <span>Oscurecimiento para leer mejor</span>
+                        <span className="font-mono tabular-nums">{wallpaper.dimPct}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={20}
+                        max={85}
+                        step={5}
+                        value={wallpaper.dimPct}
+                        onChange={(e) =>
+                          onChangeWallpaper({ ...wallpaper, dimPct: Number(e.target.value) })
+                        }
+                        className="w-full accent-sky-500 cursor-pointer"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {onOpenSettings && (
+              <div className="pt-1 flex items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowThemePicker(false);
+                    if (isFullscreen) onSetFullscreen(false);
+                    onOpenSettings();
+                  }}
+                  className="text-xs font-semibold text-sky-600 dark:text-sky-400 hover:underline"
+                >
+                  Más opciones en Ajustes
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowThemePicker(false)}
+                  className="min-h-[38px] px-4 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold"
+                >
+                  Listo
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );

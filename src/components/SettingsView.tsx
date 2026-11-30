@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowLeftRight,
@@ -12,6 +12,7 @@ import {
   Droplets,
   EyeOff,
   Flame,
+  Image as ImageIcon,
   LayoutGrid,
   Lock,
   Moon,
@@ -25,6 +26,7 @@ import {
   Sunrise,
   Target,
   Trash2,
+  Upload,
   Volume2,
   Wrench,
 } from 'lucide-react';
@@ -50,6 +52,13 @@ import {
   syncGarageWithBikes,
 } from '../services/riderPrefs';
 import { isSpeechSupported, speakTestSample } from '../services/voiceCoach';
+import {
+  DEFAULT_WALLPAPER_CONFIG,
+  WALLPAPER_PRESETS,
+  processCustomWallpaperFile,
+  resolveWallpaperImageUrl,
+  type WallpaperConfig,
+} from '../services/wallpaperStore';
 import type {
   BikeGarageConfig,
   BikeProfile,
@@ -65,6 +74,8 @@ import type {
 interface SettingsViewProps {
   odometerTheme: OdometerThemeId;
   onChangeOdometerTheme: (theme: OdometerThemeId) => void;
+  wallpaper?: WallpaperConfig;
+  onChangeWallpaper?: (next: WallpaperConfig, notifyMsg?: string) => void;
   odometerLayout: OdometerLayoutConfig;
   onChangeOdometerLayout: (layout: OdometerLayoutConfig) => void;
   totalHistoryDistanceMeters: number;
@@ -173,6 +184,105 @@ const ThemeMiniPreview: React.FC<{ id: OdometerThemeId }> = ({ id }) => {
     );
   }
 
+  if (id === 'oled_eco') {
+    return (
+      <div className="odo-oled-panel rounded-xl p-3 border text-white">
+        <div className="flex items-center justify-between text-[9px] font-mono text-emerald-400/90 uppercase tracking-wider">
+          <span>OLED 0% LUZ</span>
+          <span>ECO BAT</span>
+        </div>
+        <div className="mt-1.5 flex items-baseline justify-between font-mono">
+          <span className="text-2xl font-extrabold tabular-nums text-white">28.4</span>
+          <span className="text-xl font-extrabold tabular-nums text-emerald-400">42.8</span>
+        </div>
+        <div className="flex items-center justify-between text-[9px] font-mono text-neutral-500 uppercase">
+          <span>KM/H</span>
+          <span>DIST KM</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (id === 'casio_amber') {
+    return (
+      <div className="odo-casio-amber-bezel rounded-xl p-2 border">
+        <div className="odo-casio-amber-lcd-glow rounded-lg px-3 py-2.5 font-mono">
+          <div className="flex items-center justify-between text-[9px] font-bold text-amber-400/80 uppercase tracking-wider">
+            <span>G-SHOCK · GPS</span>
+            <span>AMBER EL</span>
+          </div>
+          <div className="mt-1 flex items-baseline justify-between odo-casio-amber-digit">
+            <span className="text-2xl font-extrabold tabular-nums">28.4</span>
+            <span className="text-xl font-extrabold tabular-nums">42.8</span>
+          </div>
+          <div className="flex items-center justify-between text-[9px] font-bold text-amber-500/75 uppercase">
+            <span>KM/H</span>
+            <span>DIST KM</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (id === 'night_red') {
+    return (
+      <div className="odo-night-red-panel rounded-xl p-3 border">
+        <div className="flex items-center justify-between text-[9px] font-mono text-red-500/80 uppercase tracking-wider">
+          <span>NOCTURNO</span>
+          <span>OLED RED</span>
+        </div>
+        <div className="mt-1.5 flex items-baseline justify-between font-mono">
+          <span className="text-2xl font-extrabold tabular-nums text-red-500">28.4</span>
+          <span className="text-xl font-extrabold tabular-nums text-red-400/90">42.8</span>
+        </div>
+        <div className="flex items-center justify-between text-[9px] font-mono text-red-900 uppercase">
+          <span>KM/H</span>
+          <span>DIST KM</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (id === 'garmin_solar') {
+    return (
+      <div className="rounded-xl border-2 border-sky-600/50 bg-[#f4f8fc] dark:bg-[#0a1524] p-3">
+        <div className="flex items-center justify-between text-[9px] font-mono font-bold text-blue-700 dark:text-sky-400 uppercase">
+          <span>SOLAR GPS</span>
+          <span>+310M</span>
+        </div>
+        <div className="mt-1.5 grid grid-cols-2 gap-2 border-t border-sky-200 dark:border-sky-900/70 pt-1.5 font-mono">
+          <div>
+            <span className="text-2xl font-black tabular-nums text-blue-700 dark:text-sky-300">28.4</span>
+            <p className="text-[9px] font-bold text-slate-500 dark:text-slate-400">KM/H</p>
+          </div>
+          <div className="border-l border-sky-200 dark:border-sky-900/70 pl-2">
+            <span className="text-2xl font-black tabular-nums text-orange-600 dark:text-orange-400">42.8</span>
+            <p className="text-[9px] font-bold text-slate-500 dark:text-slate-400">DIST KM</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (id === 'sunset_strava') {
+    return (
+      <div className="odo-sunset-panel rounded-xl p-3 border text-white">
+        <div className="flex items-center justify-between text-[9px] font-mono text-orange-300/85 uppercase tracking-wider">
+          <span>SUNSET PRO</span>
+          <span className="text-amber-300">LIVE</span>
+        </div>
+        <div className="mt-1.5 flex items-baseline justify-between font-display">
+          <span className="text-2xl font-extrabold tabular-nums text-orange-400">28.4</span>
+          <span className="text-xl font-extrabold tabular-nums text-amber-300">42.8</span>
+        </div>
+        <div className="flex items-center justify-between text-[9px] font-mono text-orange-200/60 uppercase">
+          <span>KM/H</span>
+          <span>KM</span>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3">
       <div className="flex items-center justify-between text-[9px] font-mono text-slate-500 uppercase">
@@ -194,6 +304,8 @@ const ThemeMiniPreview: React.FC<{ id: OdometerThemeId }> = ({ id }) => {
 export const SettingsView: React.FC<SettingsViewProps> = ({
   odometerTheme,
   onChangeOdometerTheme,
+  wallpaper = DEFAULT_WALLPAPER_CONFIG,
+  onChangeWallpaper,
   odometerLayout,
   onChangeOdometerLayout,
   totalHistoryDistanceMeters,
@@ -230,6 +342,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [newBikeType, setNewBikeType] = useState<BikeType>('mtb');
   const [newBikeWeight, setNewBikeWeight] = useState('12.5');
   const [newBikeBaseKm, setNewBikeBaseKm] = useState('0');
+
+  // App wallpaper upload state
+  const wallpaperInputRef = useRef<HTMLInputElement | null>(null);
+  const [wallpaperBusy, setWallpaperBusy] = useState(false);
+  const [wallpaperError, setWallpaperError] = useState<string | null>(null);
+
+  const activeWallpaperUrl = resolveWallpaperImageUrl(wallpaper);
+
+  const handleUploadWallpaperFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onChangeWallpaper) return;
+    setWallpaperBusy(true);
+    setWallpaperError(null);
+    try {
+      const dataUrl = await processCustomWallpaperFile(file);
+      onChangeWallpaper(
+        {
+          ...wallpaper,
+          source: 'custom',
+          customDataUrl: dataUrl,
+        },
+        'Fondo de pantalla actualizado con tu foto.'
+      );
+    } catch {
+      setWallpaperError('No se pudo cargar esa imagen. Probá con otra foto JPG o PNG.');
+    } finally {
+      setWallpaperBusy(false);
+    }
+  };
 
   const { heroMetrics, secondaryMetrics, baseTotalKm } = odometerLayout;
   const activeSet = new Set<OdometerMetricId>([...heroMetrics, ...secondaryMetrics]);
@@ -496,6 +638,275 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           })}
         </div>
       </section>
+
+      {/* Section 1B: App & Odometer Wallpaper */}
+      {onChangeWallpaper && (
+        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <ImageIcon className="w-5 h-5 text-sky-600 dark:text-sky-400" />
+                Fondo de pantalla de la app
+              </h2>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Personalizá el fondo de MaxBike y del odómetro con una foto de tu galería o uno de los paisajes incluidos. Se guarda offline en tu teléfono.
+              </p>
+            </div>
+            {wallpaper.source !== 'none' && (
+              <button
+                type="button"
+                onClick={() =>
+                  onChangeWallpaper(
+                    { ...wallpaper, source: 'none' },
+                    'Fondo de pantalla quitado.'
+                  )
+                }
+                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-rose-200 dark:border-rose-800/70 bg-rose-50/70 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950/50 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Quitar fondo
+              </button>
+            )}
+          </div>
+
+          {/* Live preview & gallery picker */}
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
+            <div
+              className="md:col-span-6 relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 min-h-[144px] flex flex-col justify-between p-4"
+              style={{
+                background:
+                  'linear-gradient(150deg, #0f172a 0%, #1e293b 55%, #020617 100%)',
+              }}
+            >
+              {activeWallpaperUrl && (
+                <img
+                  src={activeWallpaperUrl}
+                  alt="Vista previa del fondo de pantalla"
+                  referrerPolicy="no-referrer"
+                  className="absolute inset-0 w-full h-full object-cover"
+                  style={{
+                    filter: wallpaper.blurPx > 0 ? `blur(${wallpaper.blurPx}px)` : undefined,
+                    transform: wallpaper.blurPx > 0 ? 'scale(1.06)' : undefined,
+                  }}
+                />
+              )}
+              <div
+                className="absolute inset-0"
+                style={{
+                  backgroundColor: activeWallpaperUrl
+                    ? `rgba(9, 14, 23, ${wallpaper.dimPct / 100})`
+                    : 'rgba(15, 23, 42, 0.35)',
+                }}
+              />
+              <div className="relative z-10 flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-200/90">
+                <span>
+                  {wallpaper.source === 'none'
+                    ? 'Sin fondo activo'
+                    : wallpaper.source === 'custom'
+                    ? 'Foto de tu galería'
+                    : WALLPAPER_PRESETS.find((p) => p.id === wallpaper.presetId)?.name ?? 'Fondo activo'}
+                </span>
+                <span>{wallpaper.scope === 'all' ? 'Toda la app' : 'Solo odómetro'}</span>
+              </div>
+              <div className="relative z-10 mt-3 flex items-baseline justify-between font-mono text-white">
+                <div>
+                  <span className="text-3xl font-extrabold tabular-nums">28.4</span>
+                  <span className="ml-1 text-[11px] font-semibold text-slate-200">km/h</span>
+                </div>
+                <div className="text-right">
+                  <span className="text-xl font-extrabold tabular-nums text-sky-300">42.8</span>
+                  <span className="ml-1 text-[11px] font-semibold text-slate-200">km</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="md:col-span-6 flex flex-col justify-between gap-3">
+              <div className="space-y-2">
+                <input
+                  ref={wallpaperInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => void handleUploadWallpaperFile(e)}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={wallpaperBusy}
+                  onClick={() => wallpaperInputRef.current?.click()}
+                  className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors"
+                >
+                  <Upload className="w-4 h-4" />
+                  {wallpaperBusy
+                    ? 'Procesando imagen...'
+                    : wallpaper.customDataUrl
+                    ? 'Cambiar foto de tu galería'
+                    : 'Elegir foto de tu galería'}
+                </button>
+                {wallpaper.customDataUrl && wallpaper.source !== 'custom' && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeWallpaper(
+                        { ...wallpaper, source: 'custom' },
+                        'Volviste a tu foto personalizada.'
+                      )
+                    }
+                    className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                  >
+                    Volver a usar mi foto guardada
+                  </button>
+                )}
+                {wallpaperError && (
+                  <p className="text-xs font-medium text-rose-600 dark:text-rose-400">
+                    {wallpaperError}
+                  </p>
+                )}
+              </div>
+
+              {/* Scope selector */}
+              <div className="space-y-1.5">
+                <span className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+                  Dónde mostrar el fondo
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { id: 'all' as const, label: 'Toda la app' },
+                    { id: 'odometer' as const, label: 'Solo en el odómetro' },
+                  ].map((opt) => {
+                    const selected = wallpaper.scope === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() =>
+                          onChangeWallpaper({ ...wallpaper, scope: opt.id })
+                        }
+                        className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+                          selected
+                            ? 'border-sky-500 bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Built-in cycling wallpapers */}
+          <div className="space-y-2">
+            <span className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+              Fondos incluidos (funcionan sin internet)
+            </span>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {WALLPAPER_PRESETS.map((preset) => {
+                const selected =
+                  wallpaper.source === 'preset' && wallpaper.presetId === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() =>
+                      onChangeWallpaper(
+                        { ...wallpaper, source: 'preset', presetId: preset.id },
+                        `Fondo "${preset.name}" activado.`
+                      )
+                    }
+                    className={`group text-left rounded-2xl overflow-hidden border transition-all ${
+                      selected
+                        ? 'border-sky-500 ring-2 ring-sky-500/25'
+                        : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                    }`}
+                  >
+                    <div
+                      className="relative h-28 w-full overflow-hidden"
+                      style={{ background: preset.fallbackGradient }}
+                    >
+                      <img
+                        src={preset.imageUrl}
+                        alt={preset.name}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-slate-950/15 to-transparent" />
+                      {selected && (
+                        <span className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-lg bg-sky-600 text-white px-2 py-0.5 text-[10px] font-bold">
+                          <Check className="w-3 h-3" />
+                          Activo
+                        </span>
+                      )}
+                      <div className="absolute bottom-2 left-2.5 right-2.5 text-white">
+                        <p className="text-xs font-bold leading-tight">{preset.name}</p>
+                        <p className="text-[10px] text-slate-200/90 leading-snug truncate">
+                          {preset.subtitle}
+                        </p>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Contrast & Blur Sliders */}
+          {wallpaper.source !== 'none' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-100 dark:border-slate-800">
+              <label className="block space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-slate-700 dark:text-slate-200">
+                    Oscurecimiento para leer mejor
+                  </span>
+                  <span className="font-mono tabular-nums font-bold text-sky-600 dark:text-sky-400">
+                    {wallpaper.dimPct}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={20}
+                  max={85}
+                  step={5}
+                  value={wallpaper.dimPct}
+                  onChange={(e) =>
+                    onChangeWallpaper({
+                      ...wallpaper,
+                      dimPct: Number(e.target.value),
+                    })
+                  }
+                  className="w-full accent-sky-600 h-2 cursor-pointer"
+                />
+              </label>
+
+              <label className="block space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-slate-700 dark:text-slate-200">
+                    Desenfoque suave
+                  </span>
+                  <span className="font-mono tabular-nums font-bold text-sky-600 dark:text-sky-400">
+                    {wallpaper.blurPx === 0 ? 'Sin blur' : `${wallpaper.blurPx} px`}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={10}
+                  step={1}
+                  value={wallpaper.blurPx}
+                  onChange={(e) =>
+                    onChangeWallpaper({
+                      ...wallpaper,
+                      blurPx: Number(e.target.value),
+                    })
+                  }
+                  className="w-full accent-sky-600 h-2 cursor-pointer"
+                />
+              </label>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Section 2: Customizable Odometer Layout, Positions & Metrics */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-5">
